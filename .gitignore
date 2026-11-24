@@ -1,0 +1,8 @@
+node_modules/
+dist/
+*.ehpk
+.env
+data/notes.json
+data/unlocks.json
+*.log
+.DS_Store

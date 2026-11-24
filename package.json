@@ -1,0 +1,22 @@
+{
+  "name": "eyeline",
+  "private": true,
+  "version": "0.1.0",
+  "description": "EYELINE: a conversation copilot for crypto people on Even Realities G2. Keep eye contact; your book, your notes and the facts stay in your line of sight.",
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "scripts": {
+    "build": "npm run build -w @eyeline/conversation-kit && npm run build -w @eyeline/server && npm run build -w @eyeline/glasses",
+    "typecheck": "npm run typecheck --workspaces --if-present",
+    "test": "npm test --workspaces --if-present",
+    "dev:server": "npm run dev -w @eyeline/server",
+    "dev:glasses": "npm run dev -w @eyeline/glasses",
+    "demo": "npm run demo -w @eyeline/server"
+  },
+  "engines": {
+    "node": ">=20.17"
+  },
+  "license": "MIT"
+}
