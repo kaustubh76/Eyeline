@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>EYELINE</title>
+    <style>
+      :root { color-scheme: dark; --g: #39ff88; --dim: #1c7a45; --bg: #0b0f0d; --fg: #d8e6dd; --mut: #7d8b83; }
+      * { box-sizing: border-box; }
+      body { margin: 0; font: 15px/1.45 system-ui, -apple-system, sans-serif; background: var(--bg); color: var(--fg); }
+      main { max-width: 560px; margin: 0 auto; padding: 18px 16px 40px; }
+      h1 { font-size: 20px; letter-spacing: .12em; margin: 0 0 2px; color: var(--g); }
+      .sub { color: var(--mut); margin: 0 0 16px; font-size: 13px; }
+      .lens { background: #000; border: 1px solid #1d2a23; border-radius: 12px; padding: 12px 14px; aspect-ratio: 2 / 1; font: 15px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--g); overflow: hidden; }
+      .lens .st { color: var(--dim); white-space: pre; margin-bottom: 6px; }
+      .lens pre { margin: 0; white-space: pre-wrap; font: inherit; }
+      .row { display: flex; gap: 8px; flex-wrap: wrap; margin: 12px 0; }
+      input { flex: 1 1 160px; background: #121815; border: 1px solid #24322a; color: var(--fg); border-radius: 8px; padding: 9px 10px; font: inherit; }
+      button { background: #15201a; border: 1px solid #2b3d33; color: var(--fg); border-radius: 8px; padding: 9px 12px; font: inherit; cursor: pointer; }
+      button.primary { background: var(--g); color: #04130a; border-color: var(--g); font-weight: 600; }
+      button:disabled { opacity: .45; cursor: default; }
+      .pill { display: inline-block; font-size: 12px; padding: 2px 8px; border-radius: 99px; border: 1px solid #2b3d33; color: var(--mut); }
+      .pill.on { color: #04130a; background: var(--g); border-color: var(--g); }
+      #transcript { list-style: none; padding: 0; margin: 10px 0 0; font-size: 13px; color: var(--mut); }
+      #transcript li b { color: var(--fg); font-weight: 600; margin-right: 6px; }
+      details { margin-top: 18px; color: var(--mut); font-size: 13px; }
+      kbd { border: 1px solid #2b3d33; border-radius: 4px; padding: 0 4px; font-size: 12px; }
+      #note { color: #f5c26b; font-size: 13px; min-height: 1em; }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>EYELINE</h1>
+      <p class="sub">Keep eye contact. Your book, your notes and the facts stay in your line of sight.</p>
+
+      <div class="lens" aria-label="Lens preview">
+        <div class="st" id="lens-status">EYELINE</div>
+        <pre id="lens-card"></pre>
+      </div>
+
+      <div class="row">
+        <input id="server" placeholder="wss://your-server/ws" autocomplete="off" />
+        <input id="code" placeholder="Pairing code" inputmode="numeric" autocomplete="off" style="flex: 0 1 140px" />
+        <button id="connect" class="primary">Connect</button>
+      </div>
+      <div class="row">
+        <span class="pill" id="link">offline</span>
+        <span class="pill" id="session">idle</span>
+        <span class="pill" id="mode">-</span>
+      </div>
+      <div class="row">
+        <button id="toggle" disabled>Start conversation</button>
+        <button id="brief" disabled>Brief</button>
+        <button id="demo" disabled>Play café demo</button>
+      </div>
+      <div id="note"></div>
+      <ul id="transcript"></ul>
+
+      <details>
+        <summary>Gestures</summary>
+        <p>
+          Ring tap: do what the card offers (trim, open, save) · Ring double tap: hide · Swipe up: brief &amp; your book ·
+          Hold: bookmark the moment · Temple double tap: start / end the conversation.
+        </p>
+        <p>In a browser: <kbd>Enter</kbd> tap · <kbd>D</kbd> double tap · <kbd>↑</kbd>/<kbd>↓</kbd> swipe · <kbd>H</kbd> hold · <kbd>T</kbd> temple double tap.</p>
+        <p>Privacy: the mic is only on during a session you start. Audio is streamed to speech-to-text and never stored.</p>
+      </details>
+    </main>
+    <script type="module" src="./src/main.ts"></script>
+  </body>
+</html>
