@@ -1,0 +1,8 @@
+{
+  "label": "unlock list (DEMO DATA)",
+  "_comment": "Demo dataset used by `npm run demo` only. Replace with your own data/unlocks.json (same shape) for real use; EYELINE never says NO about a token that isn't in this list.",
+  "events": [
+    { "symbol": "HYPE", "date": "2027-01-06", "size": "demo" },
+    { "symbol": "SOL", "date": "2027-03-01", "size": "demo" }
+  ]
+}
