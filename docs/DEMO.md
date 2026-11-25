@@ -4,7 +4,7 @@ The jury scores usefulness (30%), read & write (25%), execution (20%), display/v
 
 ## Before you record
 
-1. `.env`: Binance testnet keys, Telegram bot token (send `/start` to it), Telegram account (`npm run telegram:login`), `TELEGRAM_WATCH=<a test group or contact>`, `TELEGRAM_MY_NAMES=<your first name>`.
+1. `.env`: a Bybit testnet AI sub-account (`npm run bybit:login`) or Binance testnet keys, Telegram bot token (send `/start` to it), Telegram account (`npm run telegram:login`), `TELEGRAM_WATCH=<a test group or contact>`, `TELEGRAM_MY_NAMES=<your first name>`.
 2. For real orders on camera: open a small **SOL long** on your testnet account, then set `DEMO_EXCHANGE=live`.
 3. For the follow-up DM: `DEMO_COUNTERPART_TELEGRAM=@<a second account you control>`.
 4. `FOLLOWUP_DELAY_MS=60000` if you want to show the "since you discussed it" nudge.

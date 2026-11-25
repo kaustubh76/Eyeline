@@ -11,7 +11,7 @@ EYELINE is a conversation copilot for people who talk about money for a living �
 *Real frames from the Even Hub simulator (576×288), captured by `npm run e2e:sim`.*
 
 > Built for **Heads Up** (Even Realities × TVM Ventures × Daos Hub).
-> Tracks: **03 · Exchanges & Stocks** (Binance) + **01 · Messaging** (Telegram) — one flow from a spoken intent to an order to a follow-up DM. Entered for **Best Telegram integration**.
+> Tracks: **03 · Exchanges & Stocks** (Bybit / Binance testnet) + **01 · Messaging** (Telegram) — one flow from a spoken intent to an order to a follow-up DM. Entered for **Best Telegram integration**.
 
 ---
 
@@ -89,7 +89,8 @@ Everything is optional; anything not configured is skipped cleanly and the lens 
 
 | Service | What it does | Setting |
 |---|---|---|
-| **Binance** USD-M futures **testnet / demo trading** | your positions, reduce-only trims, capped opens with a protective stop | `BINANCE_TESTNET_API_KEY/SECRET` (base auto-detected) |
+| **Bybit** testnet **AI sub-account** (Agent Connect OAuth) | your positions, reduce-only trims, capped opens with a protective stop; used first when set | `npm run bybit:login` → `BYBIT_TESTNET_API_KEY/SECRET` |
+| **Binance** USD-M futures **testnet / demo trading** | the same, when Bybit isn't set | `BINANCE_TESTNET_API_KEY/SECRET` (base auto-detected) |
 | Market data: Binance futures → **Bybit** → **Hyperliquid** → Binance spot | prices, 24h change, funding — for cards and verdicts | `MARKET_SOURCES` (no keys) |
 | **Telegram bot** | recaps with a one-tap follow-up button, `/book`, `/last`, `/mute`, `/forget`, the 24 h nudge | `TELEGRAM_BOT_TOKEN` (send `/start` once) |
 | **Telegram account** (MTProto) | messages from chats you pick on the lens; replies and the follow-up DM sent as you | `TELEGRAM_API_ID/HASH`, `npm run telegram:login`, `TELEGRAM_WATCH` |
@@ -112,7 +113,7 @@ flowchart LR
   subgraph S[EYELINE server]
     STT[local Whisper / Deepgram] --> KIT
     KIT["@eyeline/conversation-kit<br/>speaker attribution, detection,<br/>calm card engine, ledger"]
-    KIT <--> CTX[market chain with provenance<br/>Binance testnet book · fact checker · notes]
+    KIT <--> CTX[market chain with provenance<br/>Bybit / Binance testnet book · fact checker · notes]
     KIT --> ACT[guarded actions: reduce-only / capped opens + stop<br/>Telegram replies as you]
     KIT --> RECAP[recap: Telegram bot + account,<br/>.data, Notion, Gmail, Calendar]
   end
@@ -129,7 +130,7 @@ flowchart LR
 
 - **What you see is what you confirm.** A tap carries the id and revision of the card that was on the lens and how long it had been there; the server executes only if it is the card currently shown, unexpired, and seen for ≥ 400 ms. One card can fill once (its id is the client order id).
 - **1.2-second cancel window.** Every order and every Telegram send shows `SENDING … 2x now to cancel` first; opening the G2 menu also cancels.
-- **Testnet only, enforced in code.** The Binance client refuses to sign for any host except the futures testnet and demo trading. Opens are capped per order and per conversation, with a cooldown; trims are reduce-only; stops go through the Algo Order API, and a stop that fails is shown on the lens — never silently dropped.
+- **Testnet only, enforced in code.** The Bybit and Binance clients refuse to sign for any host except their testnets and demo trading. On Bybit, EYELINE trades an AI sub-account authorized through Bybit's own OAuth, which cannot withdraw or touch your main account. Opens are capped per order and per conversation, with a cooldown; trims are reduce-only; every protective stop is confirmed by the venue, and a stop that fails is shown on the lens — never silently dropped.
 - **No made-up facts.** NO only with real data for the exact claim; otherwise `??`. The demo's unlock list is labelled DEMO DATA on the lens.
 - **No financial advice.** EYELINE shows your own positions, your own notes and public data. It never suggests a trade; it executes the one *you* said, after your tap.
 - **Your words, your chats.** The mic is on only during a conversation you start or while you hold to dictate. Audio is never stored; transcripts are not stored unless `STORE_TRANSCRIPT=1`. Telegram: only chats you pick reach the lens; nothing is sent without a tap; read state is never touched; **message text is never sent to an AI** (Telegram API terms §1.5) — replies come from context-aware defaults computed locally. The API app is registered as "EYELINE (Unofficial)". `/forget` deletes stored recaps.
