@@ -1,169 +1,178 @@
 # EYELINE
 
-**Keep eye contact. Your book, your notes and the facts stay in your line of sight.**
+**Keep eye contact. Your book, the facts and your follow-ups stay in your line of sight.**
 
-EYELINE is a conversation copilot for people who talk about money for a living: fund managers, BD leads, traders, KOLs. It runs on Even Realities G2. You keep looking at the person across the table. When a coin comes up, your position is on the lens. When someone states something you can check, it's checked. When you say "I'll trim half my SOL", one ring tap does it. When the conversation ends, the recap is already in Telegram, Notion and a Gmail draft.
+EYELINE is a conversation copilot for people who talk about money for a living — fund managers, BD leads, traders, KOLs — on **Even Realities G2**. You keep looking at the person across the table. When a coin comes up, your position is on the lens. When someone states something checkable, it is checked against live market data. When *you* say "I'll trim half my SOL", one tap does it on Binance (testnet). When the meeting ends, the recap is in Telegram and your follow-up to them is one tap away — sent from your own Telegram account.
+
+| ![decision](docs/lens/trim.png) | ![fact check](docs/lens/fact-check.png) | ![recap](docs/lens/recap.png) |
+|---|---|---|
+| Your own words become a framed decision. Swipe to resize, tap to confirm. | A claim contradicted by **live** data, with its source. | The recap: what happened and what you owe. |
+
+*Real frames from the Even Hub simulator (576×288), captured by `npm run e2e:sim`.*
 
 > Built for **Heads Up** (Even Realities × TVM Ventures × Daos Hub).
-> Tracks: **04 · AI Assistants & Work** (primary) and **03 · Exchanges & Stocks**. Also entered for **Best Telegram integration**.
+> Tracks: **03 · Exchanges & Stocks** (Binance) + **01 · Messaging** (Telegram) — one flow from a spoken intent to an order to a follow-up DM. Entered for **Best Telegram integration**.
 
 ---
 
-## The problem
+## The moment
 
-Every crypto meeting has the same moment: someone mentions a coin and the other person glances at their phone to check a price, their position or a Telegram ping. Trust drops the moment eye contact breaks. Even's own Conversate already helps with context you prepare in advance; in crypto the context that matters moves *during* the conversation.
+Every crypto meeting has it: someone mentions a coin, and the other person glances down at their phone to check a price, their position, or a Telegram ping. Eye contact breaks; so does trust. Even's Conversate helps with context you prepared beforehand. In crypto, the context that matters moves *during* the conversation — and the follow-up happens on Telegram, not email.
 
-## What it does
+## What the lens does
 
-**Before:** a five-line brief from Google Calendar, your Notion notes on the person, and your live book.
+**Before** — the brief: who, your note on them, what you still owe them from last time, their last Telegram DM, and your book.
 
-```
-NEXT: Rahul in 2m
-note: runs a SOL-focused fund
-book: SOL L3 +13%
-tap temple: start session
-```
-
-**During:** one calm card at a time, never more than five lines. The G2 tags every audio frame as `self` or `other`, so EYELINE knows whose words it is reacting to:
-
-| What was said | What the lens shows |
+| What happens | What the lens shows |
 |---|---|
-| *Them:* "Solana looks heavy here" | `SOL 241.30 -2.1%` / `YOU LONG 3x +13.4%` / `liq 168.20 \| entry 231.00` |
-| *Them:* "Funding on SOL is negative right now" | `NO: funding is +0.010%` (live Binance data) |
-| *Them:* "Are you still long Solana?" | `Q: your SOL?` / `SOL LONG 3x +13.4%`: the truth, privately, before you answer |
-| *You:* "I'll trim half my SOL" | `TRIM 50% SOL?` → ring tap → reduce-only order on Binance Futures testnet |
-| *You:* "I'm going long ETH here, stop at 3,300" | `CALL: LONG ETH @ 3,413 \| stop 3,300` → tap opens a capped testnet position |
-| *Them:* "The HYPE unlock is next week" | checked against your unlock list. EYELINE only says NO when it has data |
+| *Them:* "Solana looks heavy after this week" | `SOL 68.60 ▼3.3%` · `you LONG 3x +13.0%` · `liq 44.16 \| entry 65.75` (dim: ambient context, no trade buttons) |
+| *Them:* "Funding on SOL is negative right now" | `NO: funding is +0.006%/8h` · the quote · `source: Bybit` — verdicts only from real venues |
+| *Them:* "Wait, are you still long Solana?" | `Q: your SOL?` · `SOL LONG 3x +13.1%` — the truth, privately, before you answer |
+| *You:* "I'll trim half my SOL into this bounce" | framed `▶ TRIM 50% SOL?` · `12 -> 6` · `tap trim 50% \| 2x no \| swipe size` |
+| *You:* "I'm going long ETH here, stop at 1,610" | framed `▶ OPEN LONG ETH @ 1,656?` · `$100 testnet \| stop 1,610` |
+| tap | `SENDING` (1.2 s to cancel with a double tap) → `DONE: BOUGHT 0.06 ETH @ 1,655` · `stop 1,610 set` |
+| A message from your desk chat mentions SOL | `TG Alex \| Desk` · the message · `> In a meeting - back in ~20 min` — tap sends it **as you** |
+| Conversation ends | `RECAP 18m \| 3 coins` · `1 trade \| 1 call \| 1 NO` · `you owe: deck Thu, intro Aisha Mon` → tap → review → tap: the follow-up DM goes to them |
 
-**After:** the recap goes to **Telegram**, a **Notion** page and a **Gmail draft**. Follow-ups with dates ("send the deck by Thursday") go into **Google Calendar**. A day later Telegram tells you what happened to every coin you talked about: *"SOL 241.30 → 252.10 (+4.5%) since you discussed it."*
+**After** — the recap lands in Telegram (with a "Send follow-up" button), in `.data/recaps/` as JSON + Markdown, and in Notion/Gmail/Calendar when connected. A day later Telegram tells you what each coin did since you discussed it, and what is still open.
+
+## Read and write: every gesture
+
+Gestures work identically on the G2 temples, the R1 ring and the simulator (which reports every input as the right temple).
+
+| Input | On a framed decision | On an info card | On an empty lens |
+|---|---|---|---|
+| **Tap** | confirm | save to recap | live: status ping · idle: brief, tap again to start |
+| **Double tap** | cancel (within 1.2 s after a confirm: stop it) | hide | system exit dialog (ends the conversation with a recap) |
+| **Swipe ▲▼** | change the size (25/33/50/75/100%, $50–$500) or the reply | — | views: Book → Telegram → Brief |
+| **Hold** | on a Telegram card: speak your reply, release to finish | in a conversation: bookmark | — |
+| **Tap, then hold** | the G2 menu: Start/end · My book · Telegram · Next meeting · Mute 10 min · Cafe demo | | |
+
+Speech proposes; only a tap acts — and only on the card you actually saw (see Safety).
 
 ---
 
-## Try it in 60 seconds (no keys, no glasses)
+## Try it
+
+### 1. In the terminal, no keys, 60 seconds
 
 ```bash
 npm install
 npm run demo
 ```
 
-This replays a scripted café meeting through the real pipeline: detection, card pacing, claim checks, exchange actions and the recap are all real, and only speech-to-text is replaced by the script. The terminal shows exactly what the lens shows, card by card.
+Replays the café meeting through the real pipeline — detection, live prices from real venues, fact checks, card pacing, the confirm checks, the orders (demo book) and the recap. Only speech-to-text is replaced by the script; the terminal prints each lens frame.
 
-## Run it on G2 or in the simulator
+### 2. In the Even Hub simulator
 
 ```bash
-cp .env.example .env            # fill in what you have; everything is optional
-npm install
-npm run dev:server              # prints the pairing code
-npm run dev:glasses             # Vite on :5173
-evenhub-simulator http://localhost:5173 --aid <your-mic>   # or: evenhub qr --url http://<LAN-IP>:5173
+cp .env.example .env        # optional
+npm run dev:server          # prints the pairing code and a ready-made glasses URL
+npm run dev:glasses         # Vite on :5173
+npm run sim                 # Even Hub simulator, pointed at the dev server
 ```
 
-On the phone screen, enter the server URL (`ws://<LAN-IP>:8787/ws`) and the pairing code, then tap **Connect**. Use **Start conversation** for live audio, or **Play café demo** to drive the real glasses through the scripted meeting (handy for recording).
+Pair on the phone screen (server URL + code; the device keeps a token afterwards), then **Start conversation** to talk (local Whisper, no key needed) or pick **Cafe demo** from the glasses menu — the demo waits for *your* taps. `npm run e2e:sim` drives the same flow automatically through the simulator's automation API.
 
-Package for Even Hub: set your server origin in `apps/glasses/app.json` → `npm run pack -w @eyeline/glasses`.
+### 3. On G2
 
-### Gestures
+Start the server and Vite as above, then `npx evenhub qr --url "<the glasses URL the server printed>"` and scan it in the Even app (developer mode). For a packaged build reachable from anywhere:
 
-| Input | Action |
-|---|---|
-| Ring tap | Do what the card offers (trim, open, save) |
-| Ring double tap | Hide the card |
-| Swipe up | Brief and your book |
-| Hold | Bookmark this moment into the recap |
-| Temple double tap | Start / end the conversation |
+```bash
+npm run tunnel                                   # https URL via cloudflared
+EYELINE_PUBLIC_URL=https://<that-url> npm run pack   # apps/glasses/eyeline.ehpk, whitelist = exact https + wss origins
+```
 
----
+### Configuration
 
-## Configuration and tracks
+Everything is optional; anything not configured is skipped cleanly and the lens says where things went.
 
-| Service | Track | What it's used for | Env |
-|---|---|---|---|
-| Claude via **OpenRouter** | 04 | Conversation gist in the recap | `OPENROUTER_API_KEY` |
-| **Google Calendar** | 04 | Pre-meeting brief; follow-ups as events | `GOOGLE_*` (helper: `node apps/server/scripts/google-auth.mjs`) |
-| **Gmail** | 04 | Recap saved as a draft, never sent | same |
-| **Notion** | 04 | Your one-line notes per coin/person; recap pages | `NOTION_*` |
-| **Binance** USDⓈ-M Futures | 03 | Live prices and funding (public), your positions and reduce-only orders (**testnet only**) | `BINANCE_TESTNET_*` |
-| **Telegram** bot | Special | Recap + 24 h "since you discussed it" follow-up | `TELEGRAM_BOT_TOKEN` (send `/start` once) |
-| Deepgram / OpenAI | infra | Speech-to-text (bring your own) | `DEEPGRAM_API_KEY` or `OPENAI_API_KEY` |
-
-Anything not configured is skipped cleanly; the lens recap says where it was sent.
+| Service | What it does | Setting |
+|---|---|---|
+| **Binance** USD-M futures **testnet / demo trading** | your positions, reduce-only trims, capped opens with a protective stop | `BINANCE_TESTNET_API_KEY/SECRET` (base auto-detected) |
+| Market data: Binance futures → **Bybit** → **Hyperliquid** → Binance spot | prices, 24h change, funding — for cards and verdicts | `MARKET_SOURCES` (no keys) |
+| **Telegram bot** | recaps with a one-tap follow-up button, `/book`, `/last`, `/mute`, `/forget`, the 24 h nudge | `TELEGRAM_BOT_TOKEN` (send `/start` once) |
+| **Telegram account** (MTProto) | messages from chats you pick on the lens; replies and the follow-up DM sent as you | `TELEGRAM_API_ID/HASH`, `npm run telegram:login`, `TELEGRAM_WATCH` |
+| **Local Whisper** (default) · Deepgram · OpenAI | speech-to-text | nothing · `DEEPGRAM_API_KEY` · `OPENAI_API_KEY` |
+| Google Calendar / Gmail · Notion | brief from your calendar, follow-up draft to the attendee, reminders · notes and recap pages | `GOOGLE_*` · `NOTION_*` |
+| Local alternatives | notes per coin/person (with Telegram handle), agenda | `data/notes.json`, `data/agenda.json` (see `*.example.json`) |
 
 ---
 
-## Architecture
+## How it works
 
 ```mermaid
 flowchart LR
-  subgraph G2[Even G2 + R1]
-    MIC[4-mic array<br/>PCM + speakerRole] --> APP
-    TAP[ring / temple] --> APP
-    APP[EYELINE plugin<br/>Even Hub SDK 0.0.16] --> LENS[2 text containers<br/>status + 5-line card]
+  subgraph G2[Even G2 + R1 / simulator]
+    MIC[mic: 16 kHz PCM + speakerRole] --> APP
+    IN[tap / swipe / hold / menu] --> APP
+    APP[EYELINE plugin<br/>Even Hub SDK 0.0.16] --> LENS[6 containers<br/>status · frame · title · body · hint]
   end
-  APP <-- "WebSocket: role byte + PCM, gestures, cards" --> S
+  APP <-- "WebSocket: role byte + PCM, gestures with card id, lens frames" --> S
   subgraph S[EYELINE server]
-    STT[Deepgram / OpenAI STT] --> KIT
+    STT[local Whisper / Deepgram] --> KIT
     KIT["@eyeline/conversation-kit<br/>speaker attribution, detection,<br/>calm card engine, ledger"]
-    KIT <--> CTX[context: Binance quotes + positions,<br/>fact checker, Notion notes]
-    KIT --> EX[actions: reduce-only / capped opens<br/>Binance Futures testnet]
-    KIT --> RECAP[recap: Telegram, Notion,<br/>Gmail draft, Calendar, Claude gist]
+    KIT <--> CTX[market chain with provenance<br/>Binance testnet book · fact checker · notes]
+    KIT --> ACT[guarded actions: reduce-only / capped opens + stop<br/>Telegram replies as you]
+    KIT --> RECAP[recap: Telegram bot + account,<br/>.data, Notion, Gmail, Calendar]
   end
 ```
 
-- **Speaker attribution:** the G2 tags each 100 ms frame `self`/`other`. The server keeps a role timeline on the *audio clock* and attributes each transcript segment by majority vote over its time window, so your own calls are never confused with someone else's.
-- **Calm card engine:** at most one card; a minimum gap between non-urgent cards; per-coin cooldown; only urgent cards interrupt (a contradicted claim, a question about your position, something you just said); a richer card about a coin suppresses its plain context card.
-- **Deterministic first:** detection is rule-based and runs in microseconds, so a card can appear while the sentence is still being finished. The LLM is used only for the recap gist and is optional.
+- **Deterministic first.** Detection is rule-based (no model in the loop), so a card follows the sentence within the STT latency. It handles decimals, "close half", past tense ("I bought SOL in 2023" never becomes a trade), idioms ("as long as SOL holds"), the coin nearest the verb, and who owes each follow-up.
+- **Speaker attribution.** G2 tags each 100 ms frame `self`/`other`; segments are attributed by majority vote on the audio clock. When the role is unknown (simulator, phone mic) the grammar decides: "are *you* still long?" is them, "*I'll* trim" is you — still tap-gated.
+- **Calm card engine.** One card at a time; non-urgent cards wait; per-coin cooldowns; only urgent cards interrupt; what you just said outranks everything except results; decisions withdraw after 30 s (logged as "offered, not confirmed").
+- **Pixel-exact lens.** Text is fitted with Even's own firmware glyph table (`@evenrealities/pretext`) to 530 px, using only glyphs verified to render on G2 (`▲▼●▶…`). Each card change is one atomic page rebuild; status changes are one text upgrade; writes are serialized with timeouts and coalesced latest-wins.
+- **Truth-first market data.** Venues are tried in order with 2 s timeouts and circuit breakers; every field records its source. Testnet funding is a placeholder and snapshots are stale, so they are marked synthetic and **never produce a NO**. (On the network this was built on, `*.binance.com` is DNS-sinkholed; the chain falls through to Bybit and Hyperliquid without stalling a card.)
+- **Sessions survive the network.** A dropped socket (Wi-Fi blip, backgrounded phone, reloaded WebView) keeps the conversation alive for 2 minutes; the same device reconnects with its token and gets its session, card and mic back. If nobody returns, the conversation ends *with* its recap.
 
 ## Safety and privacy
 
-- **Testnet only, enforced in code.** The Binance client throws if its account URL isn't `testnet.binancefuture.com`. Opens are capped (`MAX_NOTIONAL_USD`); trims are `reduceOnly`.
-- **Nothing executes without a tap.** Speech only proposes; the ring confirms.
-- **No made-up facts.** The checker answers NO only when it has data for the exact thing claimed (live funding, 24 h change, price, your unlock list). Everything else is "unverified".
-- **No financial advice.** EYELINE shows your own positions, your own notes and public data. It never recommends a trade.
-- **Your own words only.** The mic runs only during a session you start. Audio is streamed to speech-to-text and never stored; the recap contains your conversation summary for you alone, written to your own Telegram/Notion/Gmail.
-
-## Open source: `@eyeline/conversation-kit`
-
-Every Even Hub app that listens to conversations has to build the same pipeline. The kit is glasses-agnostic (a MentraOS adapter is a few lines) and MIT-licensed:
-
-- `DeepgramStt` (streaming), `ChunkedStt` (OpenAI-compatible), `ScriptedStt` (tests/demos)
-- `RoleTimeline`: attributes segments to the G2 `speakerRole` on the audio clock
-- `detect()`: coins (with ambiguous-word handling: "near", "link", "hype"), numbers, calls, trims, claims, position questions, follow-ups
-- `CueEngine`: the calm, one-card-at-a-time display policy, plus a session ledger
-- `renderCard()`: ASCII-safe, line- and column-limited output for the G2 firmware font
-
-## Business
-
-- **Who pays:** anyone in crypto whose job is conversations: funds, BD, OTC desks, KOLs. They already pay for Telegram bots, terminals and data.
-- **Model:** free core; **Pro ~$15/month** for live-position context, Notion/Google sync and follow-ups; team plans for funds (shared notes, deal-room recaps); referral/broker revenue on exchange actions where venues allow it.
-- **Why now:** Even opened the Hub to third-party apps in March 2026 and is pushing Conversate toward high-stakes rooms. EYELINE is the crypto vertical of that, and the kit makes the next vertical cheaper.
-- **Path to launch in Even Hub:** one plugin + one hosted server; `evenhub pack` → beta channel → public review.
+- **What you see is what you confirm.** A tap carries the id and revision of the card that was on the lens and how long it had been there; the server executes only if it is the card currently shown, unexpired, and seen for ≥ 400 ms. One card can fill once (its id is the client order id).
+- **1.2-second cancel window.** Every order and every Telegram send shows `SENDING … 2x now to cancel` first; opening the G2 menu also cancels.
+- **Testnet only, enforced in code.** The Binance client refuses to sign for any host except the futures testnet and demo trading. Opens are capped per order and per conversation, with a cooldown; trims are reduce-only; stops go through the Algo Order API, and a stop that fails is shown on the lens — never silently dropped.
+- **No made-up facts.** NO only with real data for the exact claim; otherwise `??`. The demo's unlock list is labelled DEMO DATA on the lens.
+- **No financial advice.** EYELINE shows your own positions, your own notes and public data. It never suggests a trade; it executes the one *you* said, after your tap.
+- **Your words, your chats.** The mic is on only during a conversation you start or while you hold to dictate. Audio is never stored; transcripts are not stored unless `STORE_TRANSCRIPT=1`. Telegram: only chats you pick reach the lens; nothing is sent without a tap; read state is never touched; **message text is never sent to an AI** (Telegram API terms §1.5) — replies come from context-aware defaults computed locally. The API app is registered as "EYELINE (Unofficial)". `/forget` deletes stored recaps.
+- **Pairing.** Six-digit code once per device, then a token stored hashed; five wrong codes lock an address out for ten minutes.
 
 ## Verify
 
 ```bash
-npm test                         # 42 unit tests: kit, server, glasses input mapping
-npm run demo                     # full scripted conversation in the terminal
-# live end-to-end over WebSocket:
-EYELINE_MOCK=1 PAIR_CODE=123456 PORT=8899 npm run dev:server &
-node apps/server/scripts/e2e.mjs ws://localhost:8899/ws 123456   # 10 checks
+npm test          # 109 unit tests: kit 59, glasses 13, server 37
+npm run typecheck
+npm run e2e       # 15 checks over the real WebSocket protocol, incl. a socket killed mid-conversation and resumed
+node apps/server/scripts/e2e.mjs --spawn --whisper   # + real speech through local Whisper (17 checks, macOS)
+npm run e2e:sim   # 11 checks on the real glasses runtime in the Even Hub simulator, with real taps; saves every frame
 ```
+
+## Open source: `@eyeline/conversation-kit`
+
+Every Even Hub app that listens to conversations needs the same pipeline. The kit is MIT-licensed and glasses-agnostic:
+`DeepgramStt` (utterance assembly, reconnect with replay), `ChunkedStt` (any transcriber: OpenAI, local Whisper), `ScriptedStt`, `RoleTimeline`, `detect()`, `CueEngine` (calm display policy, confirm checks, ledger), `layoutCard()` with G2 font metrics, and the glasses↔server protocol types.
+
+## Business
+
+- **Who pays:** people whose job is conversations about money — funds, BD, OTC desks, KOLs. They already pay for terminals, Telegram bots and data.
+- **Model:** free core; Pro (~$15/month) for live-position context, Telegram follow-ups and recaps; team plans for funds (shared notes, deal-room recaps); referral revenue on exchange actions where venues allow it.
+- **Why now:** Even opened the Hub to third-party apps in 2026 and is pushing Conversate into high-stakes rooms. EYELINE is the crypto vertical: live data, your book, and acting on it — and the kit makes the next vertical cheaper.
 
 ## What existed before Nov 23
 
-Nothing in this repository. All EYELINE code was written during the build week. It depends on open-source libraries (`ws`, `vite`, `vitest`, `tsx`) and the official `@evenrealities/even_hub_sdk`. The demo unlock list in `data/unlocks.demo.json` is clearly labelled demo data.
+Nothing in this repository: all code was written during the build week. It uses open-source libraries (`ws`, `vite`, `vitest`, `tsx`, `telegram`/GramJS, `@huggingface/transformers`) and Even Realities' packages (`@evenrealities/even_hub_sdk`, `@evenrealities/pretext`, `evenhub-cli`, `evenhub-simulator`).
 
 ## Feature requests for the platforms we used
 
-1. **Even Hub:** a Prep Notes API so plugins can feed live context into native Conversate.
-2. **Even Hub:** let a plugin publish a small tile on the head-up dashboard (e.g. "your book") while not in the foreground.
-3. **Even Hub:** expose `speakerRole` confidence and diarization for more than two speakers in the audio event.
+1. **Even Hub:** change a container's border or visibility without a full page rebuild (so a decision can be framed in one cheap write).
+2. **Even Hub:** emit `speakerRole` and `direction` in the simulator, so speaker-aware apps can be tested without hardware.
+3. **Even Hub:** let a plugin publish a small persistent tile (e.g. "your book") while not in the foreground.
 4. **Binance Futures:** an API-key permission scope that allows reduce-only orders only.
-5. **Telegram:** a Bot API way for users to grant a bot read access to chosen private chats (today it needs a user session).
+5. **Telegram:** a Bot API way for a user to grant a bot read/reply access to chosen private chats without Telegram Premium (Business connections need Premium today).
 
 ## Limitations
 
-- `speakerRole` comes from the glasses' audio algorithm. With the phone mic or a laptop mic in the browser preview, roles are `unknown` and EYELINE treats speech as yours (actions still need a tap). Check role behaviour on real G2 hardware before relying on it.
+- `speakerRole` accuracy on real G2 hardware is untested here (simulator only); without roles, the grammar-based fallback is used.
+- Local Whisper adds roughly 1 s after you stop speaking; Deepgram streaming is faster when a key is set.
+- On Android, the Even app may suspend backgrounded WebViews; EYELINE resumes the session on return, but nothing reaches the lens while suspended.
 - Unlock checks need your own `data/unlocks.json` (same shape as the demo file).
-- Prices in conversation come from Binance mainnet public data; positions and PnL come from your testnet account.
 
 MIT © 2026 Kaushtubh

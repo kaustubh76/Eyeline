@@ -21,13 +21,28 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
 const simPort = Number(opt('port', 9898));
 const serverPort = Number(opt('server-port', 8797));
 const out = resolve(root, opt('out', '.tmp/screens'));
+const lensDir = opt('lens-dir') ? resolve(root, opt('lens-dir')) : null;
+/** Stable names for README images (titles carry live prices). */
+const STABLE = [
+  [/^NEXT: /, 'brief'],
+  [/^SOL [\d.]+/, 'context'],
+  [/^NO: funding/, 'fact-check'],
+  [/^Q: your/, 'question'],
+  [/^▶ TRIM/, 'trim'],
+  [/^SENDING TRIM/, 'sending'],
+  [/^DONE: SOLD/, 'done'],
+  [/^▶ OPEN LONG/, 'call'],
+  [/^DONE: BOUGHT/, 'done-stop'],
+  [/^RECAP/, 'recap'],
+];
 const API = `http://127.0.0.1:${simPort}/api`;
 mkdirSync(out, { recursive: true });
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const children = [];
 function start(cmd, argv, env = {}, cwd = root) {
-  const p = spawn(cmd, argv, { cwd, env: { ...process.env, ...env }, stdio: 'ignore', detached: false });
+  // own process group, so the whole tree (npx -> node -> simulator binary) can be stopped
+  const p = spawn(cmd, argv, { cwd, env: { ...process.env, ...env }, stdio: 'ignore', detached: true });
   children.push(p);
   return p;
 }
@@ -62,7 +77,13 @@ let shots = 0;
 async function shot(name) {
   const r = await fetch(`${API}/screenshot/glasses`);
   const file = join(out, `${String(++shots).padStart(2, '0')}-${name.replace(/[^a-z0-9]+/gi, '-').replace(/^-|-$/g, '').toLowerCase().slice(0, 40)}.png`);
-  writeFileSync(file, Buffer.from(await r.arrayBuffer()));
+  const png = Buffer.from(await r.arrayBuffer());
+  writeFileSync(file, png);
+  const stable = name === 'menu' ? 'menu' : STABLE.find(([re]) => re.test(name))?.[1];
+  if (lensDir && stable) {
+    mkdirSync(lensDir, { recursive: true });
+    writeFileSync(join(lensDir, `${stable}.png`), png);
+  }
   return file;
 }
 
@@ -140,7 +161,13 @@ try {
 } catch (e) {
   check(`run completed (${e.message})`, false);
 } finally {
-  for (const c of children) c.kill('SIGTERM');
+  for (const c of children) {
+    try {
+      process.kill(-c.pid, 'SIGTERM');
+    } catch {
+      c.kill('SIGTERM');
+    }
+  }
   const failed = results.filter((r) => !r.ok).length;
   console.log(`\n${results.length - failed}/${results.length} passed | screenshots in ${out}`);
   process.exitCode = failed ? 1 : 0;

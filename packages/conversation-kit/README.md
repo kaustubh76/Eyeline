@@ -1,35 +1,38 @@
 # @eyeline/conversation-kit
 
-A glasses-agnostic conversation pipeline for smart-glasses apps:
+A glasses-agnostic conversation pipeline for smart-glasses apps, built for Even Realities G2:
 
 ```
-16 kHz PCM + speaker role  ->  streaming STT  ->  speaker attribution
-  ->  detection (coins, calls, claims, questions, follow-ups)
-  ->  calm card engine (one card, <= 5 lines, cooldowns, urgency)
-  ->  your renderer (Even Hub text container, MentraOS layout, console)
+16 kHz PCM + speaker role -> speech-to-text -> speaker attribution
+  -> detection (coins, calls, trims, claims, questions, follow-ups)
+  -> calm card engine (one card, cooldowns, urgency, confirm checks)
+  -> layoutCard() fitted to the G2 font -> your renderer
 ```
 
 ```ts
-import { ConversationPipeline, DeepgramStt, renderCard } from '@eyeline/conversation-kit';
+import { ConversationPipeline, ChunkedStt, layoutCard } from '@eyeline/conversation-kit';
 
 const pipeline = new ConversationPipeline({
-  stt: new DeepgramStt({ apiKey: process.env.DEEPGRAM_API_KEY! }),
-  providers: { market, positions, facts, notes }, // all optional
+  stt: new ChunkedStt({ transcribe: myWhisper }), // or DeepgramStt / ScriptedStt
+  providers: { market, positions, facts, notes },  // all optional
   canExecute: true,
 });
-pipeline.engine.onCard((card) => lens.show(card ? renderCard(card) : ' '));
+pipeline.engine.onCard((card) => lens.show(card ? layoutCard(card, pipeline.engine.nowMs) : null));
 await pipeline.start();
 
-// for every G2 audio event:
+// every G2 audio event:
 pipeline.push(event.audioPcm, event.speakerRole); // 'self' | 'other' | 'unknown'
 
-// for every ring tap:
-const intent = pipeline.engine.act('click'); // { type: 'reduce', symbol: 'SOL', fraction: 0.5 } ...
+// every tap, with the card the wearer actually saw:
+const r = pipeline.engine.act('click', { cardId, rev, shownForMs });
+if (r.ok) execute(r.intent); // e.g. { type: 'reduce', symbol: 'SOL', fraction: 0.5 }
 ```
 
-- **Providers** are small interfaces (`MarketProvider`, `PositionProvider`, `FactProvider`, `NotesProvider`). Plug in any exchange, notes store or data source.
-- **Speaker attribution** uses the G2's per-frame `speakerRole` on the audio clock, not wall time, so it stays aligned with STT timestamps.
-- **Calm by default:** `minGapMs` 6 s, `entityCooldownMs` 45 s, `holdMs` 9 s; only priority >= 80 interrupts.
-- **Firmware-safe text:** `renderCard` outputs ASCII only, at most 5 lines of 32 columns.
+- **Speech-to-text:** `DeepgramStt` (streaming; joins fragments into utterances, reconnects and replays unfinalized audio on the session clock, `flush()` for push-to-talk), `ChunkedStt` (VAD that learns the room + any transcriber, in spoken order), `ScriptedStt` (demos, tests).
+- **Attribution:** `RoleTimeline` uses G2's per-frame `speakerRole` on the audio clock; `resolveSpeaker()` falls back to grammar when the role is unknown.
+- **Detection:** `detect()` — decimal-safe, past tense and idioms never become trades, fraction before operation ("close half" = 50%), follow-up owners and due dates (`resolveDue`).
+- **Engine:** `CueEngine` — one card at a time, cooldowns, urgent interrupts, swipe-adjustable decisions, 30 s expiry, mute, and `act()` that refuses stale, unread or expired cards.
+- **Lens text:** `layoutCard()` fits title/body/hint to 530 px with Even's firmware glyph table (`@evenrealities/pretext`) and keeps only glyphs G2 renders. `charMetrics()` for other displays.
+- **Protocol:** `@eyeline/conversation-kit/protocol` — the glasses<->server message types and menu items (types only on the glasses side).
 
 MIT

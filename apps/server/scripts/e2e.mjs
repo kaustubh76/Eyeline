@@ -58,6 +58,7 @@ try {
       cwd: root,
       env: { ...process.env, EYELINE_MOCK: '1', PAIR_CODE: code, PORT: String(port), WHISPER: whisper ? '1' : '0', DATA_DIR: mkdtempSync(join(tmpdir(), 'eyeline-e2e-')), TELEGRAM_BOT_TOKEN: '', TELEGRAM_SESSION: '' },
       stdio: ['ignore', 'pipe', 'pipe'],
+      detached: true,
     });
     let ready = false;
     server.stdout.on('data', (d) => {
@@ -174,7 +175,13 @@ try {
 } catch (e) {
   check(`run completed (${e.message})`, false);
 } finally {
-  server?.kill('SIGTERM');
+  if (server) {
+    try {
+      process.kill(-server.pid, 'SIGTERM');
+    } catch {
+      server.kill('SIGTERM');
+    }
+  }
   const failed = results.filter((r) => !r.ok).length;
   console.log(`\n${results.length - failed}/${results.length} passed`);
   process.exit(failed ? 1 : 0);

@@ -15,7 +15,7 @@
     "dev:glasses": "npm run dev -w @eyeline/glasses",
     "demo": "npm run demo -w @eyeline/server",
     "e2e": "node apps/server/scripts/e2e.mjs --spawn",
-    "e2e:sim": "node apps/glasses/scripts/sim-e2e.mjs --out docs/screens",
+    "e2e:sim": "node apps/glasses/scripts/sim-e2e.mjs --out .tmp/screens --lens-dir docs/lens",
     "sim": "npm run sim -w @eyeline/glasses",
     "telegram:login": "node --env-file-if-exists=.env apps/server/scripts/telegram-login.mjs",
     "tunnel": "node scripts/tunnel.mjs",
