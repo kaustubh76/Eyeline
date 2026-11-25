@@ -13,7 +13,11 @@
     "test": "npm test --workspaces --if-present",
     "dev:server": "npm run dev -w @eyeline/server",
     "dev:glasses": "npm run dev -w @eyeline/glasses",
-    "demo": "npm run demo -w @eyeline/server"
+    "demo": "npm run demo -w @eyeline/server",
+    "e2e": "node apps/server/scripts/e2e.mjs --spawn",
+    "e2e:sim": "node apps/glasses/scripts/sim-e2e.mjs --out docs/screens",
+    "sim": "npm run sim -w @eyeline/glasses",
+    "telegram:login": "node apps/server/scripts/telegram-login.mjs"
   },
   "engines": {
     "node": ">=20.17"

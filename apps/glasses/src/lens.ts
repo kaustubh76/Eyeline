@@ -1,107 +1,178 @@
-import {
-  AudioInputSource,
-  CreateStartUpPageContainer,
-  StartUpPageCreateResult,
-  TextContainerProperty,
-  TextContainerUpgrade,
-  type EvenAppBridge,
-} from '@evenrealities/even_hub_sdk';
+import type { LensFrame, Tone } from '@eyeline/conversation-kit';
 
 /**
- * The lens: two text containers on the 576 x 288 canvas.
- *   1. status  (top line, dim)   e.g. "EYELINE  LIVE  02:14"
- *   2. card    (5 lines, bright) the one cue that matters now; captures input
- * Everything is mirrored into the phone-side preview so the simulator, a
- * browser and the phone all show the same thing.
+ * The lens: six containers on the 576 x 288 canvas.
+ *   capture  full screen, invisible, receives taps and swipes
+ *   frame    a rounded border, drawn only around decisions
+ *   status   dim top line: "● LIVE 4m | TG +2" - never blank
+ *   title    the one thing that matters now
+ *   body     up to three lines of context
+ *   hint     dim: what tap / double tap / swipe will do
+ * Brightness follows the card's tone: ambient context is dim, a decision is
+ * framed and bright.
  */
-export interface Lens {
-  status(text: string): Promise<void>;
-  card(text: string): Promise<void>;
-  mic(on: boolean): Promise<boolean>;
-  readonly native: boolean;
+export interface TextSpec {
+  id: number;
+  name: string;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  z: number;
+  content: string;
+  color: number;
+  capture?: boolean;
+  border?: { width: number; color: number; radius: number };
 }
 
-const STATUS = { id: 1, name: 'status' };
-const CARD = { id: 2, name: 'card' };
+export interface PageSpec {
+  texts: TextSpec[];
+  menu: { itemID: number; itemName: string }[];
+}
 
-export async function createLens(bridge: EvenAppBridge | null, preview: (status: string, card: string) => void): Promise<Lens> {
-  let statusText = 'EYELINE';
-  let cardText = '';
-  const mirror = () => preview(statusText, cardText);
+export interface PageModel {
+  status: string;
+  frame: LensFrame | null;
+}
 
-  if (!bridge) {
-    mirror();
-    return {
-      native: false,
-      async status(t) {
-        statusText = t;
-        mirror();
-      },
-      async card(t) {
-        cardText = t;
-        mirror();
-      },
-      async mic() {
-        return false;
-      },
-    };
-  }
+/** What the glasses can do; implemented over the Even Hub SDK, faked in tests. */
+export interface HubLike {
+  create(page: PageSpec): Promise<boolean>;
+  rebuild(page: PageSpec): Promise<boolean>;
+  upgrade(id: number, name: string, content: string, color?: number): Promise<boolean>;
+}
 
-  const result = await bridge.createStartUpPageContainer(new CreateStartUpPageContainer({
-    containerTotalNum: 2,
-    textObject: [
-      new TextContainerProperty({
-        xPosition: 8,
-        yPosition: 4,
-        width: 560,
-        height: 36,
-        containerID: STATUS.id,
-        containerName: STATUS.name,
-        zOrderIndex: 1,
-        content: statusText,
-        textColor: 2,
-        isEventCapture: 0,
-      }),
-      new TextContainerProperty({
-        xPosition: 8,
-        yPosition: 44,
-        width: 560,
-        height: 240,
-        containerID: CARD.id,
-        containerName: CARD.name,
-        zOrderIndex: 2,
-        content: ' ',
-        textColor: 4,
-        isEventCapture: 1,
-      }),
-    ],
-  }));
-  if (result !== StartUpPageCreateResult.success) {
-    console.warn('EYELINE: createStartUpPageContainer failed', result);
-  }
+export const IDS = { capture: 1, frame: 2, status: 3, title: 4, body: 5, hint: 6 } as const;
 
-  // Serialise updates: the firmware prefers one in-flight update at a time.
-  let chain: Promise<unknown> = Promise.resolve();
-  const enqueue = (fn: () => Promise<unknown>) => (chain = chain.then(fn).catch(() => undefined));
+const BRIGHTNESS: Record<Tone, { title: number; body: number; hint: number }> = {
+  ambient: { title: 3, body: 2, hint: 1 },
+  attention: { title: 4, body: 3, hint: 2 },
+  decision: { title: 4, body: 4, hint: 3 },
+};
 
+export function pageFor(m: PageModel, menu: PageSpec['menu']): PageSpec {
+  const f = m.frame;
+  const b = BRIGHTNESS[f?.tone ?? 'ambient'];
   return {
-    native: true,
-    status(t) {
-      statusText = t;
-      mirror();
-      return enqueue(() => bridge.textContainerUpgrade(new TextContainerUpgrade({ containerID: STATUS.id, containerName: STATUS.name, content: t || ' ' }))) as Promise<void>;
-    },
-    card(t) {
-      cardText = t;
-      mirror();
-      return enqueue(() => bridge.textContainerUpgrade(new TextContainerUpgrade({ containerID: CARD.id, containerName: CARD.name, content: t || ' ' }))) as Promise<void>;
-    },
-    async mic(on) {
-      try {
-        return await bridge.audioControl(on, AudioInputSource.Glasses);
-      } catch {
-        return false;
-      }
-    },
+    menu,
+    texts: [
+      { id: IDS.capture, name: 'capture', x: 0, y: 0, w: 576, h: 288, z: 1, content: ' ', color: 0, capture: true },
+      {
+        id: IDS.frame,
+        name: 'frame',
+        x: 2,
+        y: 32,
+        w: 572,
+        h: 254,
+        z: 2,
+        content: ' ',
+        color: 0,
+        border: f?.decision ? { width: 2, color: 15, radius: 10 } : { width: 0, color: 0, radius: 0 },
+      },
+      { id: IDS.status, name: 'status', x: 8, y: 0, w: 560, h: 30, z: 3, content: m.status || 'EYELINE', color: 2 },
+      { id: IDS.title, name: 'title', x: 8, y: 38, w: 560, h: 34, z: 4, content: f?.title || ' ', color: b.title },
+      { id: IDS.body, name: 'body', x: 8, y: 74, w: 560, h: 112, z: 5, content: f?.body.join('\n') || ' ', color: b.body },
+      { id: IDS.hint, name: 'hint', x: 8, y: 240, w: 560, h: 36, z: 6, content: f?.hint || ' ', color: b.hint },
+    ],
   };
+}
+
+const frameKey = (f: LensFrame | null) => (f ? `${f.id}:${f.rev}:${f.tone}:${f.title}|${f.body.join('|')}|${f.hint}` : '');
+
+export interface Visible {
+  cardId?: string;
+  rev?: number;
+  shownForMs?: number;
+}
+
+/**
+ * Renders the latest page model with as few BLE writes as possible:
+ *  - a card change is ONE rebuild (all containers, brightness, the frame
+ *    border and the menu atomically - never a half-updated card);
+ *  - a status-only change is one text upgrade;
+ *  - while a write is in flight, newer models replace older ones (latest wins).
+ */
+export class Lens {
+  private desired: PageModel = { status: 'EYELINE', frame: null };
+  private applied: PageModel | null = null;
+  private created = false;
+  private flushing: Promise<void> | null = null;
+  private force = false;
+  private shownAt = new Map<string, number>();
+  private visibleFrame: LensFrame | null = null;
+
+  constructor(
+    private readonly hub: HubLike | null,
+    private readonly menu: PageSpec['menu'],
+    private readonly mirror: (m: PageModel) => void,
+    private readonly now: () => number = () => performance.now(),
+  ) {}
+
+  get native(): boolean {
+    return this.hub !== null;
+  }
+
+  setStatus(text: string): Promise<void> {
+    this.desired = { ...this.desired, status: text };
+    return this.kick();
+  }
+
+  setFrame(frame: LensFrame | null): Promise<void> {
+    this.desired = { ...this.desired, frame };
+    return this.kick();
+  }
+
+  /** Redraw everything (after the exit dialog or a menu cleared the page). */
+  redraw(): Promise<void> {
+    this.force = true;
+    return this.kick();
+  }
+
+  /** The card the wearer is looking at, and for how long it has been on the glasses. */
+  visible(): Visible {
+    const f = this.visibleFrame;
+    if (!f) return {};
+    const at = this.shownAt.get(`${f.id}:${f.rev}`);
+    return { cardId: f.id, rev: f.rev, shownForMs: at === undefined ? 0 : Math.round(this.now() - at) };
+  }
+
+  private kick(): Promise<void> {
+    this.mirror(this.desired);
+    if (!this.hub) {
+      this.markShown(this.desired.frame);
+      return Promise.resolve();
+    }
+    this.flushing ??= this.flush().finally(() => (this.flushing = null));
+    return this.flushing;
+  }
+
+  private markShown(f: LensFrame | null): void {
+    this.visibleFrame = f;
+    if (f && !this.shownAt.has(`${f.id}:${f.rev}`)) this.shownAt.set(`${f.id}:${f.rev}`, this.now());
+    if (this.shownAt.size > 50) this.shownAt.delete(this.shownAt.keys().next().value!);
+  }
+
+  private async flush(): Promise<void> {
+    const hub = this.hub!;
+    for (let guard = 0; guard < 20; guard++) {
+      const want = this.desired;
+      const had = this.applied;
+      const frameChanged = !had || frameKey(had.frame) !== frameKey(want.frame);
+      if (!this.force && had && !frameChanged && had.status === want.status) return;
+      const page = pageFor(want, this.menu);
+      let ok: boolean;
+      if (!this.created) {
+        ok = await hub.create(page);
+        this.created = ok;
+      } else if (this.force || frameChanged) {
+        ok = await hub.rebuild(page);
+      } else {
+        ok = await hub.upgrade(IDS.status, 'status', want.status || 'EYELINE');
+      }
+      this.force = false;
+      this.applied = want;
+      if (ok) this.markShown(want.frame);
+      if (!ok && !this.created) return; // page creation failed; the phone preview still works
+    }
+  }
 }

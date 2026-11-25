@@ -21,7 +21,7 @@ const flag = (k: string, d = false): boolean => {
 
 export function loadConfig() {
   return {
-    port: num('PORT', 8787),
+    port: num('PORT', 8797),
     /** Origins allowed by CORS (the Even Hub WebView / simulator dev server). */
     corsOrigin: env('CORS_ORIGIN') ?? '*',
     /** Fixed pairing code; random per boot when unset. Paired devices keep a token. */

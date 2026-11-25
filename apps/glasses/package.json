@@ -13,7 +13,8 @@
     "qr": "evenhub qr --port 5173"
   },
   "dependencies": {
-    "@evenrealities/even_hub_sdk": "0.0.16"
+    "@evenrealities/even_hub_sdk": "0.0.16",
+    "@eyeline/conversation-kit": "0.1.0"
   },
   "devDependencies": {
     "@evenrealities/evenhub-cli": "^0.2.0",

@@ -9,6 +9,10 @@
     ".": {
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
+    },
+    "./protocol": {
+      "types": "./dist/protocol.d.ts",
+      "import": "./dist/protocol.js"
     }
   },
   "files": [
@@ -28,5 +32,6 @@
   "license": "MIT",
   "dependencies": {
     "@evenrealities/pretext": "0.1.4"
-  }
+  },
+  "sideEffects": false
 }

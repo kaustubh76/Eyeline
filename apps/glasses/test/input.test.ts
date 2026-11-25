@@ -1,28 +1,59 @@
 import { describe, expect, it } from 'vitest';
-import { mapEvent, roleByte } from '../src/input.js';
+import { Deduper, mapEvent, roleByte } from '../src/input.js';
 
-describe('mapEvent', () => {
-  it('treats a missing eventType as a click (protobuf default)', () => {
+describe('mapEvent (shapes recorded from the Even Hub simulator 0.9.5)', () => {
+  it('a tap is a sysEvent without eventType (protobuf default 0)', () => {
+    expect(mapEvent({ sysEvent: { eventSource: 1 } })).toEqual({ kind: 'gesture', gesture: 'click', source: 'right' });
     expect(mapEvent({ textEvent: {} })).toEqual({ kind: 'gesture', gesture: 'click', source: 'unknown' });
   });
 
-  it('distinguishes ring and temple', () => {
+  it('distinguishes ring and temple when the host says so', () => {
     expect(mapEvent({ sysEvent: { eventType: 3, eventSource: 2 } })).toEqual({ kind: 'gesture', gesture: 'double_click', source: 'ring' });
-    expect(mapEvent({ sysEvent: { eventType: 3, eventSource: 1 } })).toEqual({ kind: 'gesture', gesture: 'double_click', source: 'right' });
+    expect(mapEvent({ sysEvent: { eventType: 3, eventSource: 'TOUCH_EVENT_FROM_GLASSES_L' } })).toEqual({ kind: 'gesture', gesture: 'double_click', source: 'left' });
   });
 
-  it('maps scrolls, long press and lifecycle', () => {
-    expect(mapEvent({ sysEvent: { eventType: 'SCROLL_TOP_EVENT' } })?.kind).toBe('gesture');
-    expect(mapEvent({ sysEvent: { eventType: 9, eventSource: 'TOUCH_EVENT_FROM_RING' } })).toEqual({ kind: 'gesture', gesture: 'long_press', source: 'ring' });
-    expect(mapEvent({ sysEvent: { eventType: 5 } })).toEqual({ kind: 'lifecycle', event: 'background' });
-    expect(mapEvent({ sysEvent: { eventType: 10 } })).toBeNull();
+  it('swipes arrive as textEvents on the capture container', () => {
+    expect(mapEvent({ textEvent: { eventType: 1 } })).toMatchObject({ gesture: 'up' });
+    expect(mapEvent({ textEvent: { eventType: 2 } })).toMatchObject({ gesture: 'down' });
   });
 
-  it('ignores audio events', () => {
+  it('hold and release, menu open/close and menu choices', () => {
+    expect(mapEvent({ sysEvent: { eventType: 9 } })).toMatchObject({ gesture: 'long_press' });
+    expect(mapEvent({ sysEvent: { eventType: 10 } })).toMatchObject({ gesture: 'long_press_release' });
+    expect(mapEvent({ sysEvent: { eventType: 4 } })).toEqual({ kind: 'lifecycle', event: 'foreground_enter' });
+    expect(mapEvent({ sysEvent: { eventType: 5 } })).toEqual({ kind: 'lifecycle', event: 'foreground_exit' });
+    expect(mapEvent({ sysEvent: { eventType: 7 } })).toEqual({ kind: 'lifecycle', event: 'exit' });
+    expect(mapEvent({ menuItemClickEvent: { itemID: 2 } })).toEqual({ kind: 'menu', itemID: 2 });
+  });
+
+  it('ignores audio and IMU', () => {
     expect(mapEvent({ audioEvent: {} })).toBeNull();
+    expect(mapEvent({ sysEvent: { eventType: 8 } })).toBeNull();
   });
 
   it('encodes speaker roles for the wire', () => {
     expect([roleByte('self'), roleByte('other'), roleByte('unknown'), roleByte(undefined)]).toEqual([1, 2, 0, 0]);
+  });
+});
+
+describe('Deduper (regression: one tap, two envelopes)', () => {
+  it('collapses the same tap arriving twice, whatever the source', () => {
+    let t = 0;
+    const d = new Deduper(250, 600, () => t);
+    expect(d.accept({ kind: 'gesture', gesture: 'click', source: 'unknown' })).toBe(true);
+    t = 40;
+    expect(d.accept({ kind: 'gesture', gesture: 'click', source: 'ring' })).toBe(false);
+    t = 400;
+    expect(d.accept({ kind: 'gesture', gesture: 'click', source: 'ring' })).toBe(true);
+  });
+
+  it('different gestures are never merged; repeated system events are', () => {
+    let t = 0;
+    const d = new Deduper(250, 600, () => t);
+    expect(d.accept({ kind: 'gesture', gesture: 'click', source: 'right' })).toBe(true);
+    expect(d.accept({ kind: 'gesture', gesture: 'down', source: 'right' })).toBe(true);
+    expect(d.accept({ kind: 'lifecycle', event: 'foreground_exit' })).toBe(true);
+    t = 90;
+    expect(d.accept({ kind: 'lifecycle', event: 'foreground_exit' })).toBe(false);
   });
 });

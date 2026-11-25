@@ -5,65 +5,97 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>EYELINE</title>
     <style>
-      :root { color-scheme: dark; --g: #39ff88; --dim: #1c7a45; --bg: #0b0f0d; --fg: #d8e6dd; --mut: #7d8b83; }
+      :root { color-scheme: dark; --g: #39ff88; --g3: #2bd171; --g2: #1fa35a; --g1: #157541; --bg: #0b0f0d; --fg: #d8e6dd; --mut: #7d8b83; --warn: #f5c26b; }
       * { box-sizing: border-box; }
       body { margin: 0; font: 15px/1.45 system-ui, -apple-system, sans-serif; background: var(--bg); color: var(--fg); }
-      main { max-width: 560px; margin: 0 auto; padding: 18px 16px 40px; }
-      h1 { font-size: 20px; letter-spacing: .12em; margin: 0 0 2px; color: var(--g); }
-      .sub { color: var(--mut); margin: 0 0 16px; font-size: 13px; }
-      .lens { background: #000; border: 1px solid #1d2a23; border-radius: 12px; padding: 12px 14px; aspect-ratio: 2 / 1; font: 15px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--g); overflow: hidden; }
-      .lens .st { color: var(--dim); white-space: pre; margin-bottom: 6px; }
-      .lens pre { margin: 0; white-space: pre-wrap; font: inherit; }
-      .row { display: flex; gap: 8px; flex-wrap: wrap; margin: 12px 0; }
+      main { max-width: 600px; margin: 0 auto; padding: 16px 14px 40px; }
+      h1 { font-size: 19px; letter-spacing: .14em; margin: 0; color: var(--g); }
+      .sub { color: var(--mut); margin: 2px 0 14px; font-size: 13px; }
+      .lens { background: #000; border: 1px solid #1d2a23; border-radius: 12px; padding: 8px 10px; aspect-ratio: 2 / 1; font: 15px/1.55 ui-monospace, SFMono-Regular, Menlo, monospace; overflow: hidden; display: flex; flex-direction: column; }
+      #lens-status { color: var(--g2); white-space: pre; font-size: 13px; }
+      .card { flex: 1; margin-top: 4px; border: 2px solid transparent; border-radius: 10px; padding: 4px 8px; display: flex; flex-direction: column; }
+      .card.decision { border-color: var(--g); }
+      #lens-title { font-weight: 600; white-space: pre; overflow: hidden; }
+      #lens-body { margin: 2px 0 0; white-space: pre-wrap; font: inherit; flex: 1; }
+      #lens-hint { font-size: 12px; white-space: pre; }
+      .t-ambient #lens-title { color: var(--g3); } .t-ambient #lens-body { color: var(--g2); } .t-ambient #lens-hint { color: var(--g1); }
+      .t-attention #lens-title { color: var(--g); } .t-attention #lens-body { color: var(--g3); } .t-attention #lens-hint { color: var(--g2); }
+      .t-decision #lens-title, .t-decision #lens-body { color: var(--g); } .t-decision #lens-hint { color: var(--g3); }
+      .row { display: flex; gap: 8px; flex-wrap: wrap; margin: 10px 0; align-items: center; }
       input { flex: 1 1 160px; background: #121815; border: 1px solid #24322a; color: var(--fg); border-radius: 8px; padding: 9px 10px; font: inherit; }
       button { background: #15201a; border: 1px solid #2b3d33; color: var(--fg); border-radius: 8px; padding: 9px 12px; font: inherit; cursor: pointer; }
       button.primary { background: var(--g); color: #04130a; border-color: var(--g); font-weight: 600; }
       button:disabled { opacity: .45; cursor: default; }
+      .keys button { min-width: 54px; }
       .pill { display: inline-block; font-size: 12px; padding: 2px 8px; border-radius: 99px; border: 1px solid #2b3d33; color: var(--mut); }
       .pill.on { color: #04130a; background: var(--g); border-color: var(--g); }
-      #transcript { list-style: none; padding: 0; margin: 10px 0 0; font-size: 13px; color: var(--mut); }
-      #transcript li b { color: var(--fg); font-weight: 600; margin-right: 6px; }
-      details { margin-top: 18px; color: var(--mut); font-size: 13px; }
+      #transcript { list-style: none; padding: 0; margin: 10px 0 0; font-size: 13px; color: var(--mut); max-height: 220px; overflow: auto; }
+      #transcript li { margin: 3px 0; } #transcript li b { color: var(--fg); font-weight: 600; margin-right: 6px; } #transcript li.interim { opacity: .55; }
+      details { margin-top: 14px; color: var(--mut); font-size: 13px; }
+      summary { cursor: pointer; color: var(--fg); }
       kbd { border: 1px solid #2b3d33; border-radius: 4px; padding: 0 4px; font-size: 12px; }
-      #note { color: #f5c26b; font-size: 13px; min-height: 1em; }
+      #note { color: var(--warn); font-size: 13px; min-height: 1em; }
+      table { border-collapse: collapse; width: 100%; } td { padding: 3px 6px; border-bottom: 1px solid #1b2620; vertical-align: top; }
     </style>
   </head>
   <body>
     <main>
       <h1>EYELINE</h1>
-      <p class="sub">Keep eye contact. Your book, your notes and the facts stay in your line of sight.</p>
+      <p class="sub">Keep eye contact. Your book, the facts and your follow-ups stay in your line of sight.</p>
 
-      <div class="lens" aria-label="Lens preview">
-        <div class="st" id="lens-status">EYELINE</div>
-        <pre id="lens-card"></pre>
+      <div class="lens" aria-label="What the glasses show">
+        <div id="lens-status">EYELINE</div>
+        <div id="lens-card" class="card t-ambient">
+          <div id="lens-title"></div>
+          <pre id="lens-body"></pre>
+          <div id="lens-hint"></div>
+        </div>
       </div>
 
-      <div class="row">
-        <input id="server" placeholder="wss://your-server/ws" autocomplete="off" />
-        <input id="code" placeholder="Pairing code" inputmode="numeric" autocomplete="off" style="flex: 0 1 140px" />
-        <button id="connect" class="primary">Connect</button>
-      </div>
       <div class="row">
         <span class="pill" id="link">offline</span>
         <span class="pill" id="session">idle</span>
         <span class="pill" id="mode">-</span>
+        <span class="pill" id="venue">-</span>
       </div>
       <div class="row">
-        <button id="toggle" disabled>Start conversation</button>
+        <button id="toggle" class="primary" disabled>Start conversation</button>
         <button id="brief" disabled>Brief</button>
-        <button id="demo" disabled>Play café demo</button>
+        <button id="book" disabled>Book</button>
+        <button id="inbox" disabled>Telegram</button>
+        <button id="demo" disabled>Café demo</button>
+      </div>
+      <div class="row keys" id="keys" title="Glasses gestures (also on the keyboard)">
+        <button data-g="click">Tap</button>
+        <button data-g="double_click">2x</button>
+        <button data-g="up">▲</button>
+        <button data-g="down">▼</button>
+        <button data-g="long_press">Hold</button>
       </div>
       <div id="note"></div>
       <ul id="transcript"></ul>
 
+      <details id="setup">
+        <summary>Server &amp; pairing</summary>
+        <div class="row">
+          <input id="server" placeholder="ws://192.168.1.20:8797/ws" autocomplete="off" />
+          <input id="code" placeholder="Pairing code" inputmode="numeric" autocomplete="off" style="flex: 0 1 140px" />
+          <button id="connect" class="primary">Connect</button>
+        </div>
+        <p>The server prints its pairing code and a ready-made URL. After the first pairing this device keeps a token, so you won't need the code again.</p>
+      </details>
+
       <details>
         <summary>Gestures</summary>
-        <p>
-          Ring tap: do what the card offers (trim, open, save) · Ring double tap: hide · Swipe up: brief &amp; your book ·
-          Hold: bookmark the moment · Temple double tap: start / end the conversation.
-        </p>
-        <p>In a browser: <kbd>Enter</kbd> tap · <kbd>D</kbd> double tap · <kbd>↑</kbd>/<kbd>↓</kbd> swipe · <kbd>H</kbd> hold · <kbd>T</kbd> temple double tap.</p>
-        <p>Privacy: the mic is only on during a session you start. Audio is streamed to speech-to-text and never stored.</p>
+        <table>
+          <tr><td>Tap</td><td>Confirm the framed decision · save a cue · on an empty lens: brief, then start</td></tr>
+          <tr><td>Double tap</td><td>Cancel / hide · within 1.2 s after a confirm: stop it · on an empty lens: exit (ends the conversation)</td></tr>
+          <tr><td>Swipe ▲▼</td><td>On a decision: change the size or the reply · otherwise: Book → Telegram → Brief</td></tr>
+          <tr><td>Hold</td><td>On a Telegram card: speak your reply (release to finish) · in a conversation: bookmark the moment</td></tr>
+          <tr><td>Tap, then hold</td><td>The glasses menu: start/end, book, Telegram, next meeting, mute 10 min, café demo</td></tr>
+        </table>
+        <p>Keyboard: <kbd>Enter</kbd> tap · <kbd>D</kbd> double tap · <kbd>↑</kbd>/<kbd>↓</kbd> swipe · hold <kbd>H</kbd>.</p>
+        <p>Privacy: the microphone is on only during a conversation you start or while you hold to dictate. Audio is never stored. Nothing is traded or sent without your tap.</p>
       </details>
     </main>
     <script type="module" src="./src/main.ts"></script>
