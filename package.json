@@ -18,6 +18,7 @@
     "e2e:sim": "node apps/glasses/scripts/sim-e2e.mjs --out .tmp/screens --lens-dir docs/lens",
     "sim": "npm run sim -w @eyeline/glasses",
     "telegram:login": "node --env-file-if-exists=.env apps/server/scripts/telegram-login.mjs",
+    "bybit:login": "node apps/server/scripts/bybit-login.mjs",
     "tunnel": "node scripts/tunnel.mjs",
     "pack": "npm run pack -w @eyeline/glasses",
     "doctor": "npm run doctor -w @eyeline/server"
