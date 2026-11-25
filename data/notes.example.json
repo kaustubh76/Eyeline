@@ -1,6 +1,10 @@
 {
-  "_comment": "Local notes used when Notion isn't connected. One short line per key; keys are coin symbols or people's names. Copy to data/notes.json.",
-  "SOL": "your thesis: hold above 230 into Breakpoint",
-  "ETH": "Rahul's fund is overweight ETH",
-  "Rahul": "runs a SOL-focused fund, wants a Q1 intro to Aisha"
+  "_comment": "Your own one-line notes, used when Notion isn't connected. Copy to data/notes.json (gitignored). Keys are coin symbols or people's first names. A person can also carry the Telegram handle EYELINE sends your follow-up to, and an email for the Gmail draft.",
+  "SOL": "your thesis: hold above 60 into Breakpoint",
+  "ETH": "add below 1,600, max 2x",
+  "Rahul": {
+    "note": "runs a SOL-focused fund, wants a Q1 intro to Aisha",
+    "telegram": "@rahul_example",
+    "email": "rahul@example.com"
+  }
 }

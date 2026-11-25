@@ -1,0 +1,13 @@
+{
+  "_comment": "Your next meetings, used when Google Calendar isn't connected. Copy to data/agenda.json (gitignored). The brief shows the meeting in progress or the next one within 3 hours; 'telegram' is where the one-tap follow-up goes.",
+  "meetings": [
+    {
+      "title": "Coffee w/ Rahul (SOL fund)",
+      "with": "Rahul Mehta",
+      "start": "2026-11-26T10:00:00+05:30",
+      "end": "2026-11-26T10:45:00+05:30",
+      "telegram": "@rahul_example",
+      "email": "rahul@example.com"
+    }
+  ]
+}

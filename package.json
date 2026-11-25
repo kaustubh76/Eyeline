@@ -17,7 +17,9 @@
     "e2e": "node apps/server/scripts/e2e.mjs --spawn",
     "e2e:sim": "node apps/glasses/scripts/sim-e2e.mjs --out docs/screens",
     "sim": "npm run sim -w @eyeline/glasses",
-    "telegram:login": "node apps/server/scripts/telegram-login.mjs"
+    "telegram:login": "node --env-file-if-exists=.env apps/server/scripts/telegram-login.mjs",
+    "tunnel": "node scripts/tunnel.mjs",
+    "pack": "npm run pack -w @eyeline/glasses"
   },
   "engines": {
     "node": ">=20.17"

@@ -1,6 +1,6 @@
 {
   "name": "@eyeline/glasses",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "type": "module",
   "scripts": {
@@ -8,7 +8,7 @@
     "build": "vite build",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "vitest run",
-    "pack": "npm run build && evenhub pack app.json ./dist -o eyeline.ehpk",
+    "pack": "node scripts/pack.mjs",
     "sim": "evenhub-simulator --no-glow --automation-port 9898 http://localhost:5173/",
     "qr": "evenhub qr --port 5173"
   },

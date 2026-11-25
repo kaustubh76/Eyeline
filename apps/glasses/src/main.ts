@@ -52,7 +52,9 @@ function mirror(m: PageModel): void {
 }
 
 const randomId = () => Array.from(crypto.getRandomValues(new Uint8Array(12)), (b) => b.toString(16).padStart(2, '0')).join('');
-const defaultServer = () => `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.hostname || 'localhost'}:8797/ws`;
+/** Packaged builds bake in their server (npm run pack); dev builds use the page's host. */
+const BUILT_SERVER = (import.meta.env['VITE_EYELINE_SERVER'] as string | undefined) ?? '';
+const defaultServer = () => BUILT_SERVER || `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.hostname || 'localhost'}:8797/ws`;
 
 async function boot(): Promise<void> {
   const bridge = await getBridge();
