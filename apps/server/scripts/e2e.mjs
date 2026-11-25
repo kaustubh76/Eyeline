@@ -1,7 +1,10 @@
 // End-to-end over the real WebSocket protocol.
 //   npm run e2e                                   # spawns a server (demo book, live prices)
 //   node apps/server/scripts/e2e.mjs --spawn --whisper   # + live speech through local Whisper
+//   node apps/server/scripts/e2e.mjs --spawn --deepgram  # + live speech through Deepgram (DEEPGRAM_API_KEY, or the root .env)
+//   node apps/server/scripts/e2e.mjs --spawn --fallback  # a rejected Deepgram key: the conversation runs on local Whisper
 //   node apps/server/scripts/e2e.mjs ws://host:port/ws CODE   # against a running server
+// Each mode pins its speech engine, so a plain run never spends Deepgram or OpenAI credits.
 import { execFileSync, spawn } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -13,9 +16,17 @@ import WebSocket from 'ws';
 const args = process.argv.slice(2);
 const spawnServer = args.includes('--spawn');
 const whisper = args.includes('--whisper');
+const deepgram = args.includes('--deepgram');
+const fallback = args.includes('--fallback');
+const localModel = whisper || fallback;
 const positional = args.filter((a) => !a.startsWith('--'));
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
-const port = 8897;
+const port = Number(process.env.E2E_PORT) || 8897;
+if (deepgram && !process.env.DEEPGRAM_API_KEY && existsSync(join(root, '.env'))) process.loadEnvFile(join(root, '.env'));
+if (deepgram && !process.env.DEEPGRAM_API_KEY) {
+  console.error('--deepgram needs DEEPGRAM_API_KEY (environment or root .env)');
+  process.exit(1);
+}
 const url = positional[0] ?? `ws://localhost:${port}/ws`;
 const code = positional[1] ?? '123456';
 const GLYPHS = '●○▲▼△▽▶▷◀■□━─│★·•…→←↑↓°±×';
@@ -56,7 +67,20 @@ try {
   if (spawnServer) {
     server = spawn('npx', ['tsx', 'apps/server/src/main.ts'], {
       cwd: root,
-      env: { ...process.env, EYELINE_MOCK: '1', PAIR_CODE: code, PORT: String(port), WHISPER: whisper ? '1' : '0', DATA_DIR: mkdtempSync(join(tmpdir(), 'eyeline-e2e-')), TELEGRAM_BOT_TOKEN: '', TELEGRAM_SESSION: '' },
+      env: {
+        ...process.env,
+        EYELINE_MOCK: '1',
+        PAIR_CODE: code,
+        PORT: String(port),
+        // pin the speech engine for this mode (no fallback: a Deepgram run must prove Deepgram)
+        WHISPER: localModel ? '1' : '0',
+        // --fallback: a well-formed key Deepgram refuses at the handshake (401, nothing is billed)
+        DEEPGRAM_API_KEY: deepgram ? process.env.DEEPGRAM_API_KEY : fallback ? '0'.repeat(40) : '',
+        OPENAI_API_KEY: '',
+        DATA_DIR: mkdtempSync(join(tmpdir(), 'eyeline-e2e-')),
+        TELEGRAM_BOT_TOKEN: '',
+        TELEGRAM_SESSION: '',
+      },
       stdio: ['ignore', 'pipe', 'pipe'],
       detached: true,
     });
@@ -65,7 +89,7 @@ try {
       if (String(d).includes('ready |')) ready = true;
       if (process.env.E2E_VERBOSE) process.stdout.write(`  [server] ${d}`);
     });
-    if (!(await until(() => ready, whisper ? 180_000 : 30_000))) throw new Error('server did not start');
+    if (!(await until(() => ready, localModel ? 180_000 : 30_000))) throw new Error('server did not start');
   }
 
   // 1. wrong code
@@ -119,43 +143,62 @@ try {
     c.ws.close();
   }
 
-  // 4. live speech through local Whisper (real audio, 100 ms frames)
-  if (whisper) {
+  // 4. live speech through local Whisper or Deepgram (real audio, 100 ms frames)
+  if (localModel || deepgram) {
+    const engine = deepgram ? 'Deepgram' : fallback ? 'local Whisper (Deepgram fallback)' : 'local Whisper';
     if (!existsSync('/usr/bin/say')) check('live speech (needs macOS say)', false, 'skipped');
     else {
       const dir = mkdtempSync(join(tmpdir(), 'eyeline-say-'));
-      const lines = ['Wait, are you still long Solana?', "I'll trim half my SOL into this bounce."];
-      const pcms = lines.map((l, i) => {
+      const lines = [
+        'Wait, are you still long Solana?',
+        "I'll trim half my SOL into this bounce.",
+        // Deepgram: a natural pause mid-command must not split it into two utterances (endpointing)
+        ...(deepgram ? ["I'll trim [[slnc 600]] half my SOL into this bounce."] : []),
+      ];
+      const toPcm = (l, i) => {
         const f = join(dir, `${i}.wav`);
         execFileSync('say', ['-o', f, '--data-format=LEI16@16000', l]);
         const b = readFileSync(f);
         const at = b.indexOf('data');
         return b.subarray(at + 8);
-      });
+      };
+      const pcms = lines.map(toPcm);
       const c = await client({ deviceId: 'e2e-live', code });
       await until(() => c.msgs.some((m) => m.t === 'paired'), 3000);
       send(c, { t: 'start' });
-      await until(() => c.msgs.some((m) => m.t === 'state' && m.session === 'live'), 20_000);
+      await until(() => c.msgs.some((m) => m.t === 'state' && m.session === 'live'), fallback ? 120_000 : 20_000); // the fallback loads Whisper on demand
       const silence = Buffer.alloc(3200);
-      const stream = async (pcm) => {
+      const stream = async (pcm, trailingMs = 1200) => {
         for (let o = 0; o < pcm.length; o += 3200) {
           c.ws.send(Buffer.concat([Buffer.from([0]), pcm.subarray(o, o + 3200)]));
           await wait(100);
         }
-        for (let i = 0; i < 12; i++) {
+        for (let i = 0; i < trailingMs / 100; i++) {
           c.ws.send(Buffer.concat([Buffer.from([0]), silence]));
           await wait(100);
         }
       };
+      const finals = () => c.msgs.filter((m) => m.t === 'transcript' && m.final).map((m) => m.text);
       for (const pcm of pcms) await stream(pcm);
-      await until(() => c.msgs.filter((m) => m.t === 'transcript' && m.final).length >= 2, 20_000);
-      const heard = c.msgs.filter((m) => m.t === 'transcript' && m.final).map((m) => m.text);
+      await until(() => finals().length >= lines.length, 20_000);
+      if (deepgram) await wait(1500); // give a split utterance time to show up as an extra final
+      const heard = finals();
       console.log(`   heard: ${heard.join(' | ')}`);
-      check('local Whisper transcribes live audio', heard.some((t) => /long solana/i.test(t)));
+      check(`${engine} transcribes live audio`, heard.some((t) => /long solana/i.test(t)));
+      if (deepgram) check('a pause mid-command stays one utterance (endpointing)', heard.length === lines.length, `${heard.length} finals for ${lines.length} phrases`);
+      if (fallback) {
+        const stt = c.msgs.filter((m) => m.t === 'state' && m.stt).at(-1)?.stt ?? '';
+        check('a rejected Deepgram key falls back to local Whisper, and says why', /local Whisper \(Deepgram unavailable: Deepgram rejected the API key \(401\)\)/.test(stt), stt);
+      }
       await until(() => c.frames().some((f) => f.title.startsWith('▶ TRIM')), 15_000);
       check('unknown speaker: the question is answered, your trim is offered', c.frames().some((f) => f.title.startsWith('Q: your SOL')) && c.frames().some((f) => f.title.startsWith('▶ TRIM 50% SOL')));
-      send(c, { t: 'stop' });
+      if (deepgram) {
+        // Stop the moment the last word is out: Deepgram's final result arrives after CloseStream.
+        await stream(toPcm("I'll send you the deck by Thursday.", 99), 0);
+        send(c, { t: 'stop' });
+      } else send(c, { t: 'stop' });
       await until(() => c.frames().some((f) => f.title.startsWith('RECAP')), 20_000);
+      if (deepgram) check('stopping right after speech keeps the last sentence', finals().some((t) => /deck by thursday/i.test(t)), finals().slice(-2).join(' | '));
       c.ws.close();
     }
   }

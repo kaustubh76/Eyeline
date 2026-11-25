@@ -33,6 +33,11 @@ export function loadConfig() {
 
     stt: {
       deepgramKey: env('DEEPGRAM_API_KEY'),
+      /** Deepgram model and language; 'multi' handles code-switching (e.g. English + Hindi). */
+      deepgramModel: env('DEEPGRAM_MODEL') ?? 'nova-3',
+      deepgramLanguage: env('DEEPGRAM_LANGUAGE') ?? 'en',
+      /** Silence (ms) that ends an utterance; unset = the kit's measured default (500). */
+      deepgramEndpointingMs: env('DEEPGRAM_ENDPOINTING_MS') ? num('DEEPGRAM_ENDPOINTING_MS', 500) : undefined,
       openaiKey: env('OPENAI_API_KEY'),
       /** Local Whisper (private, free). On by default when no cloud key is set. */
       whisper: flag('WHISPER', true),

@@ -1,6 +1,6 @@
 import { join } from 'node:path';
 import WebSocket from 'ws';
-import { ASSETS, ChunkedStt, DeepgramStt, type SttEngine, type Transcriber, type WsCtor } from '@eyeline/conversation-kit';
+import { ASSETS, ChunkedStt, DeepgramStt, FallbackStt, sttKeyterms, type SttEngine, type Transcriber, type WsCtor } from '@eyeline/conversation-kit';
 import type { Config } from './config.js';
 import { loadRecaps, Nudges } from './delivery.js';
 import { BinanceFutures, TESTNET_CANDIDATES } from './exchange/binance.js';
@@ -84,14 +84,40 @@ export async function buildServices(config: Config, rootDir: string, log: (m: st
   let makeStt: (extra?: string[]) => Promise<SttEngine | null> = async () => null;
   if (config.stt.deepgramKey) {
     const key = config.stt.deepgramKey;
-    sttName = 'Deepgram streaming';
-    makeStt = async (extra = []) =>
-      new DeepgramStt({
+    const { deepgramModel: model, deepgramLanguage: language, deepgramEndpointingMs: endpointingMs } = config.stt;
+    const label = `Deepgram streaming (${model}, ${language})`;
+    sttName = label;
+    // Local Whisper as a standby: loaded only the first time Deepgram can't start, then shared.
+    let standby: Promise<Transcriber | null> | null = null;
+    const loadStandby = () => (standby ??= localWhisper(config.stt.whisperModel, join(store.dir, 'models'), log));
+    makeStt = async (extra = []) => {
+      const deepgram = new DeepgramStt({
         apiKey: key,
-        keyterms: [...new Set([...extra, ...COIN_WORDS])].slice(0, 60),
+        model,
+        language,
+        endpointingMs,
+        keyterms: sttKeyterms(extra),
         WebSocketImpl: WebSocket as unknown as WsCtor,
-        onStatus: (s, d) => s !== 'open' && log(`deepgram: ${s}${d ? ` (${d})` : ''}`),
+        onStatus: (s, d) => {
+          if (s === 'open') sttName = label;
+          else log(`deepgram: ${s}${d ? ` (${d})` : ''}`);
+        },
       });
+      if (!config.stt.whisper) return deepgram;
+      const stt: FallbackStt = new FallbackStt({
+        primary: deepgram,
+        fallback: async () => {
+          const t = await loadStandby();
+          if (!t) throw new Error(`${stt.reason}; local Whisper unavailable`);
+          return new ChunkedStt({ transcribe: t });
+        },
+        onFallback: (reason) => {
+          sttName = `local Whisper (Deepgram unavailable: ${reason})`;
+          log(`speech-to-text: ${reason} - using local Whisper for this conversation`);
+        },
+      });
+      return stt;
+    };
   } else if (config.stt.openaiKey) {
     const key = config.stt.openaiKey;
     sttName = 'OpenAI transcription';

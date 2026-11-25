@@ -7,6 +7,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { fmtPct, fmtPrice } from '@eyeline/conversation-kit';
 import { loadConfig } from './config.js';
+import { checkDeepgramKey } from './integrations/deepgram.js';
 import { buildServices } from './services.js';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
@@ -24,7 +25,9 @@ line(Boolean(q && !q.synthetic), 'market data', q ? `SOL ${fmtPrice(q.price)} fr
 line(up.length > 0, 'venues up', s.market.health().map((h) => `${h.name}${h.up ? '' : ' (down)'}`).join(', '));
 const check = await s.exchange.selfCheck();
 line(!s.exchange.demo && check.ok && !check.todo, 'exchange', `${s.exchange.venue} | ${check.lines.join(' | ')}${s.exchange.demo ? ' -> for real testnet orders set HYPERLIQUID_TESTNET_AGENT_KEY (an API wallet), run npm run bybit:login, or set BINANCE_TESTNET_API_KEY/SECRET' : check.todo ? ` -> ${check.todo}` : ''}`);
-line(s.sttName() !== 'none', 'speech-to-text', s.sttName() !== 'none' ? s.sttName() : config.stt.whisper ? 'local Whisper unavailable: npm install --include=optional, or set DEEPGRAM_API_KEY' : 'off: set WHISPER=1 (local, free) or DEEPGRAM_API_KEY');
+const dg = config.stt.deepgramKey ? await checkDeepgramKey(config.stt.deepgramKey) : null; // read-only: no audio sent
+if (dg) line(dg.ok, 'speech-to-text', `${s.sttName()} | ${dg.detail}${config.stt.whisper ? ' | local Whisper as fallback' : ''}`);
+else line(s.sttName() !== 'none', 'speech-to-text', s.sttName() !== 'none' ? s.sttName() : config.stt.whisper ? 'local Whisper unavailable: npm install --include=optional, or set DEEPGRAM_API_KEY' : 'off: set WHISPER=1 (local, free) or DEEPGRAM_API_KEY');
 if (s.bot) {
   const bot = s.bot;
   const me = await bot.me().catch((e) => ({ error: (e as Error).message }) as { error: string });
