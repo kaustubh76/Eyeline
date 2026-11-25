@@ -2,7 +2,10 @@ node_modules/
 dist/
 *.ehpk
 .env
+.data/
+.tmp/
 data/notes.json
 data/unlocks.json
+data/agenda.json
 *.log
 .DS_Store
