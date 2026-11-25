@@ -111,7 +111,7 @@ export function callCard(
   const at = px ? `@ ${fmtPrice(px)}` : '@ mkt';
   const now = existing ? `now: ${posLine(existing)}` : 'now: flat';
   const head = `${call.side.toUpperCase()} ${call.symbol} ${at}`;
-  const meta = base('call', 'call', o.canExecute ? 'decision' : 'attention', 85, `call:${call.symbol}`, nowMs);
+  const meta = base('call', 'call', o.canExecute ? 'decision' : 'attention', 91, `call:${call.symbol}`, nowMs);
   if (!o.canExecute) {
     return { ...meta, symbol: call.symbol, title: `CALL: ${head}`, lines: [call.stop ? `stop ${fmtPrice(call.stop)}` : 'no stop said', now, 'logged to recap'], actions: [DISMISS] };
   }
@@ -168,7 +168,7 @@ export function manageCard(m: Extract<Detection, { kind: 'manage' }>, position: 
   const start = steps.indexOf(m.fraction);
   const v = variants[start]!;
   return {
-    ...base('mng', 'manage', 'decision', 86, `mng:${m.symbol}`, nowMs),
+    ...base('mng', 'manage', 'decision', 92, `mng:${m.symbol}`, nowMs),
     symbol: m.symbol,
     title: v.title,
     lines: v.lines,

@@ -176,6 +176,36 @@ describe('CueEngine: what you see is what you confirm', () => {
   });
 });
 
+describe('CueEngine regressions (found by the end-to-end run)', () => {
+  it('your own trim takes over a question card instead of waiting behind it', async () => {
+    let t = 0;
+    const e = new CueEngine({ providers: providers(), now: () => t });
+    await e.ingest(seg('Are you still long Solana?', 'other', 0));
+    expect(e.current?.kind).toBe('question');
+    t = 2000;
+    await e.ingest(seg("I am, but I'll trim half my SOL into this bounce.", 'self', 2000));
+    expect(e.current?.kind).toBe('manage');
+  });
+
+  it('a low-priority status card yields to the first real cue', async () => {
+    let t = 0;
+    const e = new CueEngine({ providers: providers(), now: () => t });
+    e.push({ id: 'l', rev: 0, kind: 'status', tone: 'ambient', priority: 10, entityKey: 'status:LISTENING', title: 'LISTENING', lines: [], actions: [], createdAtMs: 0 });
+    t = 500;
+    await e.ingest(seg('Solana looks heavy here', 'other', 500));
+    expect(e.current?.kind).toBe('context');
+  });
+
+  it('hears "sole" as SOL only next to trading words', async () => {
+    const e = new CueEngine({ providers: providers(), now: () => 0 });
+    await e.ingest(seg("I'll trim half my sole into this bounce.", 'unknown', 0));
+    expect(e.current?.title).toBe('TRIM 50% SOL?');
+    const f = new CueEngine({ providers: providers(), now: () => 0 });
+    await f.ingest(seg('That was the sole reason we met.', 'other', 0));
+    expect(f.current).toBeNull();
+  });
+});
+
 describe('CueEngine: unknown speakers (simulator, phone mic)', () => {
   it('still answers "are you still long" and still offers your own trim', async () => {
     let t = 0;

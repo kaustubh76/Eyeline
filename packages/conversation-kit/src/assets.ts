@@ -18,7 +18,8 @@ export type Venue = 'binance' | 'bybit' | 'hyperliquid' | 'spot';
 export const ASSETS: AssetDef[] = [
   { symbol: 'BTC', aliases: ['bitcoin', 'btc', 'bit coin'] },
   { symbol: 'ETH', aliases: ['ethereum', 'eth', 'ether'] },
-  { symbol: 'SOL', aliases: ['solana', 'sol'] },
+  // speech-to-text often hears SOL as 'sole'/'soul'; they only count next to trading words
+  { symbol: 'SOL', aliases: ['solana', 'sol'], ambiguous: ['sole', 'soul'] },
   { symbol: 'BNB', aliases: ['bnb', 'binance coin'] },
   { symbol: 'XRP', aliases: ['xrp', 'ripple'] },
   { symbol: 'DOGE', aliases: ['dogecoin', 'doge'] },

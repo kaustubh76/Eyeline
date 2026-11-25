@@ -293,9 +293,8 @@ export class Wearer {
       this.mic = o.scripted ? 'off' : 'conversation';
       this.sendState();
       this.refreshStatus(true);
-      pipeline.engine.push(
-        statusCard('LISTENING', [counterpart ? `with ${first(counterpart.name)} | ${exchange.label}` : `cues appear as you talk | ${exchange.label}`, 'hold: bookmark | 2x: exit'], pipeline.engine.nowMs, 10),
-      );
+      const listening = statusCard('LISTENING', [counterpart ? `with ${first(counterpart.name)} | ${exchange.label}` : `cues appear as you talk | ${exchange.label}`, 'hold: bookmark | 2x: exit'], pipeline.engine.nowMs, 10);
+      pipeline.engine.push({ ...listening, expiresAtMs: pipeline.engine.nowMs + 3000 });
       this.log(`session started${demo ? ' (demo)' : ''} | ${exchange.venue}`);
       return true;
     });

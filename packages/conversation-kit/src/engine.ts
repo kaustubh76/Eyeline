@@ -254,8 +254,10 @@ export class CueEngine {
     if (!urgent && now < this.mutedUntil) return this.shown;
 
     const curNow = this.shown;
+    // Low-priority status ("LISTENING") yields to any real cue at once.
+    const yields = curNow !== null && curNow.priority < 20 && head.priority > curNow.priority;
     const canReplace =
-      curNow === null ? urgent || now - this.lastShownAt >= this.o.minGapMs : urgent && head.priority > curNow.priority;
+      curNow === null ? urgent || yields || now - this.lastShownAt >= this.o.minGapMs : yields || (urgent && head.priority > curNow.priority);
 
     if (canReplace) {
       this.queue.shift();

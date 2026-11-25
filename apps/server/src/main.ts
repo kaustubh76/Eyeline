@@ -27,9 +27,11 @@ async function startDemo(w: Wearer, o: { speed?: number; autotap?: boolean } = {
   if (demoRunning.has(w)) return;
   demoRunning.add(w);
   try {
+    const speed = Math.min(10, Math.max(1, o.speed ?? 1));
     await runDemo(w, demoScript(), services.market, {
-      realtime: true,
-      speed: Math.min(10, Math.max(1, o.speed ?? 1)),
+      // Fast replays run on the script's clock so the calm timers scale with it.
+      realtime: speed < 4 || !o.autotap,
+      speed,
       autotap: o.autotap ?? false,
       liveExchange: process.env['DEMO_EXCHANGE'] === 'live',
       counterpartTelegram: process.env['DEMO_COUNTERPART_TELEGRAM'],
