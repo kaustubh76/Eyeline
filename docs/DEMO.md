@@ -22,7 +22,7 @@ The jury scores usefulness (30%), read & write (25%), execution (20%), display/v
 | 1:30–1:50 | "Long ETH, stop at …" → `▶ OPEN LONG ETH` → tap → `DONE … stop … set` | "Capped size, protective stop placed, and if the stop ever failed the lens would say so." |
 | 1:50–2:15 | A message arrives in the watched Telegram chat mentioning SOL → `TG … ` card with `> In a meeting - back in ~20 min` → **tap** → show it arrive in Telegram desktop, sent as you | "Only what matters breaks through: it mentions a coin I hold. One tap replies as me. No message ever goes to an AI." |
 | 2:15–2:40 | Recap on the lens → tap → `SEND TO @…?` with the message → tap → the DM arrives in the second account; the bot recap with its button in Telegram | "After the meeting: the recap, and my follow-up to him — on Telegram, where crypto actually does business." |
-| 2:40–3:00 | Split: the safety list from the README, `npm test` output, the kit | "Testnet only, enforced in code. Nothing happens without a tap on the exact card you saw. Audio is never stored. 146 tests, and the pipeline is open source." |
+| 2:40–3:00 | Split: the safety list from the README, `npm test` output, the kit | "Testnet only, enforced in code. Nothing happens without a tap on the exact card you saw. Audio is never stored. 156 tests, and the pipeline is open source." |
 
 ## Optional live segment (instead of 0:25–1:05)
 

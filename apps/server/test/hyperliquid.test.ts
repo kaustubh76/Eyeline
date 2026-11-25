@@ -1,7 +1,7 @@
 import { decode } from '@msgpack/msgpack';
 import { secp256k1 } from '@noble/curves/secp256k1.js';
 import { describe, expect, it } from 'vitest';
-import { actionHash, addressOf, agentDigest, assertHyperliquidTestnet, hlCloid, hlPrice, HyperliquidTestnet, signL1Action, toWire } from '../src/exchange/hyperliquid.js';
+import { actionHash, addressOf, agentDigest, assertHyperliquidTestnet, HL_TESTNET_APP, hlCloid, hlPrice, HyperliquidTestnet, signL1Action, toWire } from '../src/exchange/hyperliquid.js';
 
 // Test vectors from Hyperliquid's official Python SDK, tests/signing_test.py.
 const SDK_KEY = '0x0123456789012345678901234567890123456789012345678901234567890123';
@@ -171,6 +171,16 @@ describe('HyperliquidTestnet', () => {
     const empty = await fakeVenue({ info: { clearinghouseState: () => ({ marginSummary: { accountValue: '0.0' }, assetPositions: [] }) } }).ex.selfCheck();
     expect(empty.ok).toBe(true);
     expect(empty.todo).toMatch(/drip/);
+  });
+
+  it('says where to authorize a key the testnet has never seen, and gives the lens a short reason', async () => {
+    // A generated API wallet whose "Authorize" was never signed: userRole says "missing".
+    const unknown = () => fakeVenue({ info: { userRole: () => ({ role: 'missing' }) } }).ex;
+    const me = addressOf(AGENT_KEY);
+    const check = await unknown().selfCheck();
+    expect(check.ok).toBe(false);
+    expect(check.lines).toEqual([`error: ${me.slice(0, 6)}...${me.slice(-4)} is not an approved API wallet on the testnet yet - authorize it at ${HL_TESTNET_APP}/API`]);
+    expect(await unknown().reduce('SOL', 0.5)).toMatchObject({ ok: false, error: 'key is not an approved API wallet' });
   });
 
   it('trims with a reduce-only IOC order inside 5% of the mark, with a client order id from the card', async () => {

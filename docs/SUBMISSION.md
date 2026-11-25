@@ -27,7 +27,7 @@ Testnet only, enforced in code. A tap executes only the exact card (id + revisio
 
 ## Built and verified
 
-TypeScript monorepo: G2 plugin (Even Hub SDK 0.0.16), Node server, MIT-licensed `@eyeline/conversation-kit`. 146 unit tests (including Hyperliquid's official signing vectors, plus a keyless live signature check against its testnet), a 15-check end-to-end over the real WebSocket protocol (including a dropped connection resumed mid-conversation and real speech through local Whisper), and an 11-check run on the real glasses runtime in the Even Hub simulator driven through its automation API.
+TypeScript monorepo: G2 plugin (Even Hub SDK 0.0.16), Node server, MIT-licensed `@eyeline/conversation-kit`. 156 unit tests (including Hyperliquid's official signing vectors, plus a keyless live signature check against its testnet), a 15-check end-to-end over the real WebSocket protocol (including a dropped connection resumed mid-conversation and real speech through local Whisper), and an 11-check run on the real glasses runtime in the Even Hub simulator driven through its automation API.
 
 ## Feature requests (up to 5)
 

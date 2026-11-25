@@ -240,7 +240,8 @@ export class HyperliquidTestnet implements Exchange {
     const role = await this.info<{ role?: string; data?: { user?: string } }>({ type: 'userRole', user: this.signer });
     if (role.role === 'agent' && role.data?.user) this.account = role.data.user.toLowerCase();
     else if (role.role === 'user') this.account = this.signer;
-    else throw new Error(role.role === 'missing' ? `${short(this.signer)} is neither a testnet account nor an API wallet` : `unsupported key role: ${role.role ?? 'unknown'}`);
+    // "missing": generated but never authorized (or expired), or a key that never touched the testnet.
+    else throw new Error(role.role === 'missing' ? `${short(this.signer)} is not an approved API wallet on the testnet yet - authorize it at ${HL_TESTNET_APP}/API` : `unsupported key role: ${role.role ?? 'unknown'}`);
     return this.account;
   }
 
@@ -308,7 +309,8 @@ export class HyperliquidTestnet implements Exchange {
       lines.push(`${pos.length} open position${pos.length === 1 ? '' : 's'}`);
       return { ok: true, lines, ...(value <= 0 ? { todo: `claim mock USDC at ${HL_TESTNET_APP}/drip` } : {}) };
     } catch (e) {
-      lines.push(`error: ${shortError(e)}`);
+      // Read by a person setting up (doctor, boot log), not the lens: keep the whole hint.
+      lines.push(`error: ${clean((e as Error)?.message ?? String(e)).slice(0, 240)}`);
       return { ok: false, lines };
     }
   }
@@ -478,7 +480,7 @@ function shortError(e: unknown): string {
   if (/insufficient margin/i.test(m)) return 'not enough testnet USDC';
   if (/minimum value of \$?10/i.test(m)) return 'below the $10 venue minimum';
   if (/could not immediately match/i.test(m)) return 'no liquidity within 5% of the mark';
-  if (/does not exist/i.test(m) && /wallet|user/i.test(m)) return 'key is not an approved API wallet';
+  if ((/does not exist/i.test(m) && /wallet|user/i.test(m)) || /not an approved API wallet/i.test(m)) return 'key is not an approved API wallet';
   if (/reduce only order would increase/i.test(m)) return 'position already closed';
   return m.slice(0, 80);
 }

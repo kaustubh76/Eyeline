@@ -24,7 +24,13 @@ const up = s.market.health().filter((h) => h.up && h.name !== 'snapshot' && h.na
 line(Boolean(q && !q.synthetic), 'market data', q ? `SOL ${fmtPrice(q.price)} from ${q.source}${q.synthetic ? ' (NOT live)' : ''}; funding ${q.fundingPct !== undefined ? `${fmtPct(q.fundingPct, 4)} from ${q.fundingSource}` : 'n/a'}` : 'no source answered');
 line(up.length > 0, 'venues up', s.market.health().map((h) => `${h.name}${h.up ? '' : ' (down)'}`).join(', '));
 const check = await s.exchange.selfCheck();
-line(!s.exchange.demo && check.ok && !check.todo, 'exchange', `${s.exchange.venue} | ${check.lines.join(' | ')}${s.exchange.demo ? ' -> for real testnet orders set HYPERLIQUID_TESTNET_AGENT_KEY (an API wallet), run npm run bybit:login, or set BINANCE_TESTNET_API_KEY/SECRET' : check.todo ? ` -> ${check.todo}` : ''}`);
+const configured = [config.hyperliquid.agentKey && 'Hyperliquid', config.bybit.key && config.bybit.secret && 'Bybit', config.binance.key && config.binance.secret && 'Binance'].filter(Boolean);
+const demoHint = config.forceMock
+  ? ' -> EYELINE_MOCK is on'
+  : configured.length
+    ? ` -> ${configured.join(', ')} failed the self-check: see notes below`
+    : ' -> for real testnet orders set HYPERLIQUID_TESTNET_AGENT_KEY (an API wallet), run npm run bybit:login, or set BINANCE_TESTNET_API_KEY/SECRET';
+line(!s.exchange.demo && check.ok && !check.todo, 'exchange', `${s.exchange.venue} | ${check.lines.join(' | ')}${s.exchange.demo ? demoHint : check.todo ? ` -> ${check.todo}` : ''}`);
 const dg = config.stt.deepgramKey ? await checkDeepgramKey(config.stt.deepgramKey) : null; // read-only: no audio sent
 if (dg) line(dg.ok, 'speech-to-text', `${s.sttName()} | ${dg.detail}${config.stt.whisper ? ' | local Whisper as fallback' : ''}`);
 else line(s.sttName() !== 'none', 'speech-to-text', s.sttName() !== 'none' ? s.sttName() : config.stt.whisper ? 'local Whisper unavailable: npm install --include=optional, or set DEEPGRAM_API_KEY' : 'off: set WHISPER=1 (local, free) or DEEPGRAM_API_KEY');

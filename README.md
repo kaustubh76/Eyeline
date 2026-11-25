@@ -142,7 +142,7 @@ flowchart LR
 ## Verify
 
 ```bash
-npm test          # 146 unit tests: kit 59, glasses 13, server 74 (incl. Hyperliquid's official signing vectors)
+npm test          # 156 unit tests: kit 68, glasses 13, server 75 (incl. Hyperliquid's official signing vectors)
 npm run typecheck
 npm run e2e       # 15 checks over the real WebSocket protocol, incl. a socket killed mid-conversation and resumed
 node apps/server/scripts/e2e.mjs --spawn --whisper   # + real speech through local Whisper (17 checks, macOS)
