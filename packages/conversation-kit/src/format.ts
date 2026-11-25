@@ -1,53 +1,130 @@
-import type { Card } from './types.js';
+import { getTextWidth, pxTruncate } from '@evenrealities/pretext';
+import type { Card, Tone } from './types.js';
 
 /**
- * Lens budget. The G2 firmware has one built-in font, wraps at container width
- * and silently drops glyphs it doesn't have. We stay well inside the ~10 lines
- * the display can show so a cue never floods the view mid-conversation.
+ * How wide a string renders. The G2 firmware has one proportional LVGL font
+ * (27 px line height); @evenrealities/pretext carries its glyph table, so we
+ * fit text by pixels instead of guessing a column count.
+ */
+export interface LensMetrics {
+  width(text: string): number;
+  /** Shorten to fit `maxPx`, appending "..." when something was cut. */
+  truncate(text: string, maxPx: number): string;
+}
+
+export const G2_METRICS: LensMetrics = {
+  width: (t) => getTextWidth(t),
+  truncate: (t, max) => pxTruncate(t, max),
+};
+
+/** Fixed-width fallback for adapters without font metrics. */
+export function charMetrics(pxPerChar = 12): LensMetrics {
+  return {
+    width: (t) => [...t].length * pxPerChar,
+    truncate: (t, max) => {
+      const chars = [...t];
+      const fit = Math.floor(max / pxPerChar);
+      return chars.length <= fit ? t : `${chars.slice(0, Math.max(0, fit - 3)).join('').trimEnd()}...`;
+    },
+  };
+}
+
+/**
+ * Lens budget on the 576 x 288 canvas: text containers are 560 px wide with
+ * ~8 px inner padding; we keep a few px of slack below the 544 px wrap point
+ * so nothing ever wraps or grows a scrollbar.
  */
 export const LENS = {
-  /** Characters per line we allow (conservative for the 576 px canvas). */
-  cols: 32,
-  /** Max lines in a card body, including the title line. */
+  /** Max rendered width of any line, px. */
+  maxPx: 530,
+  /** Body lines under the title. */
+  maxBodyLines: 3,
+  /** Title + body + hint. */
   maxLines: 5,
+  lineHeightPx: 27,
 } as const;
 
-const REPLACEMENTS: [RegExp, string][] = [
-  [/[‘’‛]/g, "'"],
-  [/[“”‟]/g, '"'],
-  [/[–—−]/g, '-'],
-  [/…/g, '...'],
-  [/[▲↑]/g, '^'],
-  [/[▼↓]/g, 'v'],
-  [/·/g, '|'],
-  [/→/g, '->'],
-];
+/** Glyphs verified to render on G2 (Even design guidelines + simulator 0.9.5). */
+export const LENS_GLYPHS = '●○▲▼△▽▶▷◀■□━─│★·•…→←↑↓°±×';
 
-/** Make text safe for the firmware font: ASCII only, single spaces. */
+const REPLACEMENTS: [RegExp, string][] = [
+  [/[‘’‛′]/g, "'"],
+  [/[“”‟″]/g, '"'],
+  [/[–—−]/g, '-'],
+  [/[✓✔]/g, 'ok'],
+  [/[✗✘]/g, 'x'],
+];
+const DISALLOWED = new RegExp(`[^\\x20-\\x7E${LENS_GLYPHS}]`, 'gu');
+
+/** Make text safe for the firmware font: printable ASCII plus the verified glyphs. */
 export function lensSafe(text: string): string {
   let t = text;
   for (const [re, rep] of REPLACEMENTS) t = t.replace(re, rep);
-  // eslint-disable-next-line no-control-regex
-  t = t.replace(/[^\x20-\x7E]/g, '');
+  t = t.replace(DISALLOWED, '');
   return t.replace(/\s+/g, ' ').trim();
 }
 
-export function clip(text: string, cols: number = LENS.cols): string {
+export function fit(text: string, metrics: LensMetrics = G2_METRICS, maxPx: number = LENS.maxPx): string {
   const t = lensSafe(text);
-  return t.length <= cols ? t : `${t.slice(0, Math.max(0, cols - 3)).trimEnd()}...`;
+  return metrics.width(t) <= maxPx ? t : metrics.truncate(t, maxPx);
 }
 
-/** Render a card to the exact string sent to a G2 text container. */
-export function renderCard(card: Card): string {
-  const lines = [card.title, ...card.lines].map((l) => clip(l)).filter((l) => l.length > 0);
-  const hint = card.actions
-    .filter((a) => a.gesture === 'click' || a.gesture === 'double_click')
-    .map((a) => `${a.gesture === 'click' ? 'tap' : '2x'}:${a.label}`)
-    .join(' ');
-  const budget = hint ? LENS.maxLines - 1 : LENS.maxLines;
-  const body = lines.slice(0, budget);
-  if (hint) body.push(clip(hint));
-  return body.join('\n');
+/** Back-compat alias used by older callers. */
+export function clip(text: string): string {
+  return fit(text);
+}
+
+/** What one card looks like on the lens, split across the lens containers. */
+export interface LensFrame {
+  id: string;
+  rev: number;
+  kind: Card['kind'];
+  tone: Tone;
+  title: string;
+  body: string[];
+  hint: string;
+  /** Waits for a tap; the glasses draw it framed and bright. */
+  decision: boolean;
+  /** Milliseconds until a decision withdraws itself, when known. */
+  expiresInMs?: number;
+}
+
+export function hintFor(card: Card): string {
+  const parts: string[] = [];
+  const tap = card.actions.find((a) => a.gesture === 'click');
+  const dbl = card.actions.find((a) => a.gesture === 'double_click');
+  const hold = card.actions.find((a) => a.gesture === 'long_press');
+  if (tap) parts.push(`tap ${tap.label}`);
+  if (dbl) parts.push(`2x ${dbl.label}`);
+  if (card.variants && card.variants.length > 1) parts.push(`swipe ${card.kind === 'message' ? 'next' : 'size'}`);
+  if (hold) parts.push(`hold ${hold.label}`);
+  return parts.join(' | ');
+}
+
+export function layoutCard(card: Card, nowMs?: number, metrics: LensMetrics = G2_METRICS): LensFrame {
+  const decision = card.tone === 'decision';
+  const title = fit(decision ? `▶ ${card.title}` : card.title, metrics);
+  const body = card.lines
+    .map((l) => fit(l, metrics))
+    .filter((l) => l.length > 0)
+    .slice(0, LENS.maxBodyLines);
+  return {
+    id: card.id,
+    rev: card.rev,
+    kind: card.kind,
+    tone: card.tone,
+    title,
+    body,
+    hint: fit(hintFor(card), metrics),
+    decision,
+    expiresInMs: card.expiresAtMs !== undefined && nowMs !== undefined ? Math.max(0, card.expiresAtMs - nowMs) : undefined,
+  };
+}
+
+/** The whole card as one string (console demo, logs, single-container lenses). */
+export function renderCard(card: Card, metrics: LensMetrics = G2_METRICS): string {
+  const f = layoutCard(card, undefined, metrics);
+  return [f.title, ...f.body, ...(f.hint ? [f.hint] : [])].join('\n');
 }
 
 /* ------------------------------ number formatting ------------------------------ */
@@ -64,6 +141,20 @@ export function fmtPct(p: number | undefined, digits = 1): string {
   if (p === undefined || !Number.isFinite(p)) return '-';
   const s = p.toFixed(digits);
   return p > 0 ? `+${s}%` : `${s}%`;
+}
+
+/** 24h change with a direction glyph: "▲3.1%", "▼9.8%". */
+export function fmtChange(p: number | undefined): string {
+  if (p === undefined || !Number.isFinite(p)) return '';
+  return `${p >= 0 ? '▲' : '▼'}${Math.abs(p).toFixed(1)}%`;
+}
+
+/** Position size: "12", "6.5", "0.0293". */
+export function fmtQty(q: number): string {
+  if (!Number.isFinite(q)) return '-';
+  const a = Math.abs(q);
+  const digits = a >= 100 ? 0 : a >= 1 ? 2 : 4;
+  return Number(q.toFixed(digits)).toString();
 }
 
 export function fmtUsd(v: number): string {

@@ -9,7 +9,11 @@ export interface AssetDef {
   symbol: string;
   aliases: string[];
   ambiguous?: string[];
+  /** Per-venue market ids where they differ from the defaults (see venueSymbol). */
+  venues?: Partial<Record<Venue, { id: string; mult?: number }>>;
 }
+
+export type Venue = 'binance' | 'bybit' | 'hyperliquid' | 'spot';
 
 export const ASSETS: AssetDef[] = [
   { symbol: 'BTC', aliases: ['bitcoin', 'btc', 'bit coin'] },
@@ -26,7 +30,15 @@ export const ASSETS: AssetDef[] = [
   { symbol: 'SUI', aliases: ['sui'] },
   { symbol: 'APT', aliases: ['aptos'], ambiguous: ['apt'] },
   { symbol: 'TON', aliases: ['toncoin'], ambiguous: ['ton'] },
-  { symbol: 'PEPE', aliases: ['pepe'] },
+  {
+    symbol: 'PEPE',
+    aliases: ['pepe'],
+    venues: {
+      binance: { id: '1000PEPEUSDT', mult: 1000 },
+      bybit: { id: '1000PEPEUSDT', mult: 1000 },
+      hyperliquid: { id: 'kPEPE', mult: 1000 },
+    },
+  },
   { symbol: 'WIF', aliases: ['dogwifhat', 'wif'] },
   { symbol: 'TIA', aliases: ['celestia', 'tia'] },
   { symbol: 'INJ', aliases: ['injective', 'inj'] },
@@ -39,6 +51,12 @@ export const ASSETS: AssetDef[] = [
   { symbol: 'TRX', aliases: ['tron', 'trx'] },
   { symbol: 'LTC', aliases: ['litecoin', 'ltc'] },
   { symbol: 'SEI', aliases: ['sei'] },
+  { symbol: 'AAVE', aliases: ['aave'] },
+  { symbol: 'UNI', aliases: ['uniswap'], ambiguous: ['uni'] },
+  { symbol: 'PENDLE', aliases: ['pendle'] },
+  { symbol: 'ONDO', aliases: ['ondo'] },
+  { symbol: 'WLD', aliases: ['worldcoin', 'wld'] },
+  { symbol: 'XLM', aliases: ['stellar', 'xlm'] },
 ];
 
 /** Words that make an ambiguous alias count as an asset when nearby. */
@@ -48,11 +66,28 @@ export const TRADING_CONTEXT = new Set([
   'chart', 'pump', 'pumped', 'dump', 'dumped', 'bag', 'bags', 'perp', 'perps', 'funding',
   'tvl', 'listing', 'listed', 'airdrop', 'stop', 'entry', 'leverage', 'bid', 'ask', 'holders',
   'mcap', 'marketcap', 'fdv', 'staking', 'staked', 'rally', 'rallied', 'breakout', 'support',
-  'resistance', 'ath', 'trading', 'longed', 'shorted', 'onchain', 'dex', 'cex',
+  'resistance', 'ath', 'trading', 'longed', 'shorted', 'onchain', 'dex', 'cex', 'trim', 'exposure',
 ]);
+
+const BY_SYMBOL = new Map(ASSETS.map((a) => [a.symbol, a]));
+
+/**
+ * Market id of `symbol` on a venue, and the multiplier between that market's
+ * price and the price of one coin (1000PEPEUSDT quotes 1,000 PEPE).
+ */
+export function venueSymbol(symbol: string, venue: Venue): { id: string; mult: number } {
+  const special = BY_SYMBOL.get(symbol)?.venues?.[venue];
+  if (special) return { id: special.id, mult: special.mult ?? 1 };
+  return { id: venue === 'hyperliquid' ? symbol : `${symbol}USDT`, mult: 1 };
+}
 
 /** Symbol -> Binance USDⓈ-M perpetual symbol. */
 export function toPerpSymbol(symbol: string): string {
-  const special: Record<string, string> = { PEPE: '1000PEPEUSDT' };
-  return special[symbol] ?? `${symbol}USDT`;
+  return venueSymbol(symbol, 'binance').id;
+}
+
+/** Inverse of venueSymbol for Binance perps ("1000PEPEUSDT" -> "PEPE"). */
+export function fromPerpSymbol(perp: string): string {
+  for (const a of ASSETS) if (a.venues?.binance?.id === perp) return a.symbol;
+  return perp.replace(/USDT$/, '');
 }

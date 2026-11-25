@@ -12,7 +12,7 @@ export type SpeakerRole = 'self' | 'other' | 'unknown';
 export interface PcmFrame {
   pcm: Uint8Array;
   role: SpeakerRole;
-  /** Milliseconds since session start. */
+  /** Milliseconds of audio received since session start (the audio clock). */
   tMs: number;
 }
 
@@ -22,12 +22,15 @@ export interface TranscriptSegment {
   text: string;
   isFinal: boolean;
   speaker: SpeakerRole;
-  /** Milliseconds since session start. */
+  /** Audio-clock milliseconds since session start. */
   startMs: number;
   endMs: number;
 }
 
 export type Side = 'long' | 'short';
+
+/** Who owes a follow-up: the wearer, the other person, or unclear (unknown speaker). */
+export type Owner = 'you' | 'them' | 'unknown';
 
 /** Something worth reacting to, extracted from one transcript segment. */
 export type Detection =
@@ -44,8 +47,11 @@ export type Detection =
   | {
       kind: 'manage';
       symbol: string;
+      /** 'close' only when the whole position is meant; any fraction < 1 is a trim. */
       op: 'trim' | 'close';
       fraction: number;
+      /** True when the fraction was not said and the default was used. */
+      defaulted: boolean;
       speaker: SpeakerRole;
       text: string;
     }
@@ -62,7 +68,7 @@ export type Detection =
       text: string;
     }
   | { kind: 'position_question'; symbol?: string; speaker: SpeakerRole; text: string }
-  | { kind: 'followup'; text: string; due?: string; speaker: SpeakerRole };
+  | { kind: 'followup'; text: string; due?: string; owner: Owner; speaker: SpeakerRole };
 
 export type ClaimTopic = 'price' | 'change' | 'funding' | 'unlock' | 'tvl' | 'listing';
 
@@ -74,14 +80,26 @@ export interface Quote {
   symbol: string;
   price: number;
   change24hPct?: number;
-  /** Funding rate per interval, in percent (e.g. 0.01 = 0.01%). */
+  /** Funding rate per funding interval, in percent (e.g. 0.01 = 0.01%). */
   fundingPct?: number;
+  /** Length of the funding interval in hours (8 on Binance/Bybit, 1 on Hyperliquid). */
+  fundingIntervalH?: number;
+  /** Venue that supplied price and 24h change, e.g. "Bybit". */
+  source?: string;
+  /** Venue that supplied funding. */
+  fundingSource?: string;
+  /**
+   * Synthetic data (testnet, demo book, offline snapshot): fine to display,
+   * never good enough for a verdict about what someone said.
+   */
+  synthetic?: boolean;
+  fundingSynthetic?: boolean;
 }
 
 export interface Position {
   symbol: string;
   side: Side;
-  /** Absolute contract quantity. */
+  /** Absolute contract quantity (in coin units). */
   size: number;
   entry: number;
   mark: number;
@@ -134,10 +152,16 @@ export type Gesture = 'click' | 'double_click' | 'up' | 'down' | 'long_press';
 
 export type Intent =
   | { type: 'reduce'; symbol: string; fraction: number }
-  | { type: 'open'; symbol: string; side: Side; stop?: number }
-  | { type: 'log_call'; symbol: string; side: Side; price?: number; stop?: number }
+  | { type: 'open'; symbol: string; side: Side; stop?: number; notionalUsd?: number }
   | { type: 'note'; text: string }
-  | { type: 'dismiss' };
+  | { type: 'dismiss' }
+  /** Host-defined actions (send a Telegram reply, start a session, ...). */
+  | { type: 'custom'; name: string; payload?: Record<string, unknown> };
+
+/** Intents that change something in the outside world need the strict confirm checks. */
+export function isExecuting(intent: Intent): boolean {
+  return intent.type === 'reduce' || intent.type === 'open' || (intent.type === 'custom' && intent.payload?.['executes'] === true);
+}
 
 export interface CardAction {
   gesture: Gesture;
@@ -145,11 +169,40 @@ export interface CardAction {
   intent: Intent;
 }
 
-export type CardKind = 'context' | 'claim' | 'call' | 'manage' | 'question' | 'status' | 'brief';
+export type CardKind =
+  | 'context'
+  | 'claim'
+  | 'call'
+  | 'manage'
+  | 'question'
+  | 'status'
+  | 'brief'
+  | 'result'
+  | 'message'
+  | 'view'
+  | 'recap';
+
+/**
+ * How loudly a card speaks on a monochrome display:
+ *  ambient   - peripheral context, dimmed;
+ *  attention - worth a glance now (a contradicted claim, a question about you);
+ *  decision  - waits for your tap; framed and bright.
+ */
+export type Tone = 'ambient' | 'attention' | 'decision';
+
+/** One swipe-selectable version of a decision card (e.g. trim 25/50/75%). */
+export interface CardVariant {
+  title: string;
+  lines: string[];
+  actions: CardAction[];
+}
 
 export interface Card {
   id: string;
+  /** Bumped whenever the visible content of the same card changes (swipe-adjust). */
+  rev: number;
   kind: CardKind;
+  tone: Tone;
   /** Higher wins. 0-100. */
   priority: number;
   /** Key used for cooldown de-duplication, e.g. "ctx:SOL". */
@@ -160,6 +213,11 @@ export interface Card {
   lines: string[];
   actions: CardAction[];
   createdAtMs: number;
-  /** Cards that need a decision stay until acted on or dismissed. */
+  /** Cards that need a decision stay until acted on, dismissed or expired. */
   sticky?: boolean;
+  /** Decision cards withdraw themselves at this engine time (nothing is executed). */
+  expiresAtMs?: number;
+  /** Swipe-adjustable variants; `variant` is the one on screen. */
+  variants?: CardVariant[];
+  variant?: number;
 }

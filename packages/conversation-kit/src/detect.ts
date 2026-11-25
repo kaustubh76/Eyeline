@@ -1,4 +1,6 @@
 import { ASSETS, TRADING_CONTEXT } from './assets.js';
+import { followupOwner } from './speaker.js';
+import { WHEN_RE } from './time.js';
 import type { Detection, Side, SpeakerRole } from './types.js';
 
 interface AssetHit {
@@ -9,16 +11,16 @@ interface AssetHit {
 
 const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
-/** Split into sentences, keeping whether each one was a question. */
+/**
+ * Split into sentences, keeping whether each one was a question. A sentence
+ * ends at . ? or ! followed by whitespace, so "0.01%" and "68.99" stay whole.
+ */
 export function sentences(text: string): { text: string; question: boolean }[] {
-  const out: { text: string; question: boolean }[] = [];
-  const re = /[^.?!]+[.?!]*/g;
-  let m: RegExpExecArray | null;
-  while ((m = re.exec(text)) !== null) {
-    const s = m[0].trim();
-    if (s.length > 0) out.push({ text: s, question: s.endsWith('?') });
-  }
-  return out;
+  return text
+    .split(/(?<=[.?!])\s+/)
+    .map((s) => s.trim())
+    .filter((s) => s.length > 0)
+    .map((s) => ({ text: s, question: /\?["')\]]*$/.test(s) }));
 }
 
 function words(text: string): string[] {
@@ -64,6 +66,13 @@ function hasTradingContext(lower: string, start: number, len: number): boolean {
   return [...before, ...after].some((w) => TRADING_CONTEXT.has(w.replace(/^\$/, '')));
 }
 
+/** The asset an action word refers to: the first one after it, else the nearest before it. */
+function assetFor(assets: AssetHit[], at: number): string | undefined {
+  const after = assets.find((a) => a.index >= at);
+  if (after) return after.symbol;
+  return [...assets].reverse().find((a) => a.index < at)?.symbol;
+}
+
 /* ------------------------------ numbers ------------------------------ */
 
 const NUM_RE =
@@ -105,35 +114,42 @@ function numberAfter(text: string, re: RegExp): number | undefined {
 /* ------------------------------ patterns ------------------------------ */
 
 const FIRST_PERSON = /\b(i|i'm|im|i am|i'll|i will|i'd|we|we're|we'll|let's|lets|my|me)\b/;
-const NEGATION = /\b(not|never|no longer|wouldn't|won't|don't|didn't|isn't|aren't)\b/;
-const LONG_WORDS = /\b(long|longing|longed|going long|buy|buying|bought|bid|bidding|add|adding)\b/;
-const SHORT_WORDS = /\b(short|shorting|shorted|going short|fade|fading)\b/;
+const NEGATION = /\b(not|never|no longer|wouldn't|won't|don't|didn't|isn't|aren't|can't|cannot)\b/;
+/** Present/future intent only: "bought", "longed", "added" describe the past and never become a trade. */
+const LONG_INTENT = /\b(going long|get long|getting long|long|longing|buy|buying|bid|bidding|add to|adding to|add more|adding more|add some|load up|loading up)\b/;
+const SHORT_INTENT = /\b(going short|get short|getting short|short|shorting|fade|fading)\b/;
+const PAST_STATE = /\b(was|were|had been|used to be|went|got)\s+(long|short)\b/;
+/** Everyday idioms that contain trading words but never mean a trade. */
+const IDIOMS =
+  /\b(as long as|how long|so long|long time|long[- ]term|before long|all day long|long story|long run|in short|short[- ]term|short notice|falls? short|short of|cut short|for short|short while|shortlist|buy (you|me|him|her|them|us|a round|coffee|lunch|dinner|drinks)|sell (you|me|him|her|them|us) on)\b/g;
 const MANAGE_RE =
-  /\b(trim|trimming|take profit|taking profit|take some off|cut|cutting|reduce|reducing|close|closing|exit|exiting|get out of|getting out of)\b/;
+  /\b(trim|trimming|take profit|taking profit|take some off|cut|cutting|reduce|reducing|sell|selling|close|closing|exit|exiting|get out of|getting out of)\b/;
+const CLOSE_RE = /\b(close|closing|exit|exiting|get out of|getting out of|sell all|sell everything|dump all)\b/;
 const POSITION_Q_RE =
-  /\b(are|r) (you|u) (still )?(long|short|in|holding|bullish on|bearish on|positioned)\b|\byour (position|exposure|bags?) (on|in)\b|\b(do|did) (you|u) (still )?(hold|have|own|sell|buy)\b|\b(you|u) still (in|long|short|holding)\b/;
+  /\b(are|r) (you|u) (still )?(long|short|in|holding|bullish on|bearish on|positioned)\b|\byour (position|exposure|bags?|size|pnl|p&l) (on|in|to)\b|\bwhat('s| is) your (position|exposure|book|pnl|p&l)\b|\b(do|did) (you|u) (still )?(hold|have|own|sell|buy)\b|\bhow much \$?[a-z]+ (do|did) (you|u) (have|hold|own)\b|\b(you|u) still (in|long|short|holding)\b/;
 const FOLLOWUP_RE =
   /\b(i'll|i will|let me|we'll|we will|can you|could you|please|you'll)\b[^.?!]{0,50}?\b(send|share|intro|introduce|follow up|ping|email|schedule|set up|book|loop in|forward)\b|\b(intro|introduce|send|forward|ping|email) (me|us)\b/;
-const WHEN_RE =
-  /\b(today|tonight|tomorrow|this week|next week|this month|next month|end of (the )?(day|week|month)|eod|eow|(on |by |next )?(monday|tuesday|wednesday|thursday|friday|saturday|sunday)|in \d+ (days?|weeks?))\b/;
 
-function sideOf(lower: string): Side | undefined {
-  const l = LONG_WORDS.exec(lower);
-  const s = SHORT_WORDS.exec(lower);
-  if (l && s) return l.index < s.index ? 'long' : 'short';
-  if (l) return 'long';
-  if (s) return 'short';
+function sideOf(lower: string): { side: Side; index: number } | undefined {
+  if (PAST_STATE.test(lower)) return undefined;
+  const l = LONG_INTENT.exec(lower);
+  const s = SHORT_INTENT.exec(lower);
+  if (l && s) return l.index < s.index ? { side: 'long', index: l.index } : { side: 'short', index: s.index };
+  if (l) return { side: 'long', index: l.index };
+  if (s) return { side: 'short', index: s.index };
   return undefined;
 }
 
-function fractionOf(lower: string, op: 'trim' | 'close'): number {
-  if (op === 'close') return 1;
-  const pct = /(\d{1,3})\s?(%|percent)/.exec(lower);
-  if (pct) return Math.min(1, Math.max(0.01, Number(pct[1]) / 100));
-  if (/\bhalf\b/.test(lower)) return 0.5;
-  if (/\b(a )?third\b/.test(lower)) return 1 / 3;
-  if (/\b(a )?quarter\b/.test(lower)) return 0.25;
-  return 0.5;
+/** Fraction of a position the speaker means, parsed before deciding trim vs close. */
+export function fractionOf(lower: string): { fraction: number; explicit: boolean } {
+  const pct = /(\d{1,3}(?:\.\d+)?)\s?(%|percent)/.exec(lower);
+  if (pct) return { fraction: Math.min(1, Math.max(0.01, Number(pct[1]) / 100)), explicit: true };
+  if (/\bthree quarters\b/.test(lower)) return { fraction: 0.75, explicit: true };
+  if (/\bhalf\b/.test(lower)) return { fraction: 0.5, explicit: true };
+  if (/\b(a |one )?third\b/.test(lower)) return { fraction: 1 / 3, explicit: true };
+  if (/\b(a |one )?quarter\b/.test(lower)) return { fraction: 0.25, explicit: true };
+  if (/\b(all|everything|whole|entire|full)\b/.test(lower)) return { fraction: 1, explicit: true };
+  return { fraction: 0.5, explicit: false };
 }
 
 /**
@@ -167,30 +183,44 @@ export function detect(text: string, speaker: SpeakerRole): Detection[] {
     // Follow-ups / action items
     if (FOLLOWUP_RE.test(lower)) {
       const due = WHEN_RE.exec(lower)?.[0];
-      out.push({ kind: 'followup', text: s.text, due, speaker });
+      out.push({ kind: 'followup', text: s.text, due, owner: followupOwner(s.text, speaker), speaker });
     }
 
     if (!primary) continue;
     const firstPerson = FIRST_PERSON.test(lower);
     const negated = NEGATION.test(lower);
+    const intentText = lower.replace(IDIOMS, (m) => ' '.repeat(m.length));
 
-    // Managing an existing position ("I'm going to trim half my SOL")
-    const manage = MANAGE_RE.exec(lower);
+    // Managing an existing position ("I'm going to trim half my SOL", "close half my ETH")
+    const manage = MANAGE_RE.exec(intentText);
     if (manage && firstPerson && !negated && !s.question) {
-      const op: 'trim' | 'close' = /close|exit|get out|getting out/.test(manage[0]) ? 'close' : 'trim';
-      out.push({ kind: 'manage', symbol: primary, op, fraction: fractionOf(lower, op), speaker, text: s.text });
+      const symbol = assetFor(assets, manage.index) ?? primary;
+      const { fraction, explicit } = fractionOf(lower);
+      const closing = CLOSE_RE.test(lower);
+      const final = closing && !explicit ? 1 : fraction;
+      out.push({
+        kind: 'manage',
+        symbol,
+        op: final >= 1 ? 'close' : 'trim',
+        fraction: final,
+        defaulted: !explicit && !closing,
+        speaker,
+        text: s.text,
+      });
       continue;
     }
 
-    // A call ("I'm long ETH here, stop 3300")
-    const side = sideOf(lower);
+    // A call ("I'm going long ETH here, stop 3300"). Past tense never becomes a call.
+    const side = sideOf(intentText);
     if (side && firstPerson && !negated && !s.question) {
-      const STOP_RE = /\b(stop( loss)?( at| is| around| below| above)?|invalidation( at| is)?|invalidated (below|above))\b\s*\$?[\d,.]+\s*k?/;
-      const stop = numberAfter(lower, /\b(stop( loss)?( at| is| around| below| above)?|invalidation( at| is)?|invalidated (below|above))\b/);
+      const symbol = assetFor(assets, side.index) ?? primary;
+      const STOP_WORDS = /\b(stop( loss)?( at| is| around| below| above)?|invalidation( at| is)?|invalidated (below|above))\b/;
+      const STOP_RE = new RegExp(`${STOP_WORDS.source}\\s*\\$?[\\d,.]+\\s*k?`);
+      const stop = numberAfter(lower, STOP_WORDS);
       // Entry price is read from the sentence with the stop clause removed,
       // so "long ETH, stop at 3,300" doesn't become an entry of 3,300.
       const price = numberAfter(lower.replace(STOP_RE, ' '), /\b(at|around|near|@|from|here at)\b/);
-      out.push({ kind: 'call', symbol: primary, side, price, stop, speaker, text: s.text });
+      out.push({ kind: 'call', symbol, side: side.side, price, stop, speaker, text: s.text });
       continue;
     }
 
@@ -199,7 +229,6 @@ export function detect(text: string, speaker: SpeakerRole): Detection[] {
     if (claim) out.push({ ...claim, speaker });
   }
 
-  // Claims that don't need an asset (TVL / listing) are handled in detectClaim via primary only.
   return out;
 }
 

@@ -57,19 +57,36 @@ export function pcmToWav(pcm: Uint8Array, sampleRate = SAMPLE_RATE): Uint8Array 
 
 /**
  * Energy-based voice activity detector with hangover, used to cut utterances
- * for chunked STT engines and to avoid streaming silence.
+ * for chunked STT engines. The threshold follows the room: the 10th percentile
+ * of the last ~5 s of frame levels is the noise floor (word gaps reach it even
+ * mid-sentence), and speech must rise `ratio` above it.
  */
 export class Vad {
   private speaking = false;
   private silentMs = 0;
+  /** Recent per-frame levels; their 10th percentile is the room's noise floor. */
+  private levels: number[] = [];
   constructor(
-    private readonly threshold = 0.012,
+    private readonly minThreshold = 0.012,
     private readonly hangoverMs = 600,
+    private readonly ratio = 3,
+    private readonly windowFrames = 50,
+    private readonly maxThreshold = 0.06,
   ) {}
+
+  get threshold(): number {
+    if (this.levels.length === 0) return this.minThreshold;
+    const sorted = [...this.levels].sort((a, b) => a - b);
+    const floor = sorted[Math.floor(sorted.length * 0.1)]!;
+    return Math.min(this.maxThreshold, Math.max(this.minThreshold, floor * this.ratio));
+  }
 
   /** Returns 'start' | 'end' | null transitions for this frame. */
   push(pcm: Uint8Array): 'start' | 'end' | null {
-    const loud = rms(pcm) >= this.threshold;
+    const level = rms(pcm);
+    this.levels.push(level);
+    if (this.levels.length > this.windowFrames) this.levels.shift();
+    const loud = level >= this.threshold;
     const dur = pcmDurationMs(pcm.byteLength);
     if (loud) {
       this.silentMs = 0;
@@ -88,6 +105,12 @@ export class Vad {
       }
     }
     return null;
+  }
+
+  /** Force the current utterance to end (e.g. the wearer released push-to-talk). */
+  reset(): void {
+    this.speaking = false;
+    this.silentMs = 0;
   }
 
   get isSpeaking(): boolean {
