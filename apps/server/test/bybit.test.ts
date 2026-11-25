@@ -50,7 +50,8 @@ const BASE: Record<string, Handler> = {
     return { list: s === 'SOLUSDT' ? [SOL_LONG] : [flat(s)] };
   },
   'POST /v5/position/set-leverage': () => err(110043, 'Set leverage not modified'),
-  'POST /v5/order/create': () => ({ orderId: 'ord-1' }),
+  // like the venue: a quantity of 0 is a parameter error (the self-check's compliance probe)
+  'POST /v5/order/create': (_u, b) => (b?.['qty'] === '0' ? err(10001, 'Qty invalid') : { orderId: 'ord-1' }),
   '/v5/order/realtime': (u) => ({ list: [{ orderId: u.searchParams.get('orderId'), orderStatus: 'Filled', avgPrice: '68.61', cumExecQty: '6' }] }),
   'POST /v5/position/trading-stop': () => ({}),
   '/v5/user/query-api': () => ({ readOnly: 0, permissions: { ContractTrade: ['Order', 'Position'], Wallet: ['AccountTransfer'] }, expiredAt: '2027-02-23T07:00:00Z', deadlineDay: 89 }),
@@ -199,6 +200,18 @@ describe('BybitTestnet: book and self-check', () => {
 
     const risky = await make({ '/v5/user/query-api': () => ({ readOnly: 0, permissions: { Wallet: ['Withdraw'] } }), '/v5/account/wallet-balance': () => ({ list: [{ coin: [] }] }) }).ex.selfCheck();
     expect(risky.lines.join(' ')).toMatch(/WARNING: key can withdraw/);
-    expect(risky.lines.join(' ')).toMatch(/USDT 0\.00 - transfer test USDT/);
+    expect(risky.lines.join(' ')).toMatch(/USDT 0\.00/);
+    // still usable (the book reads), but the doctor and the boot log say what to do first
+    expect(risky.ok).toBe(true);
+    expect(risky.todo).toMatch(/transfer test USDT/);
+    expect(good.todo).toBeUndefined();
+
+    // a restricted account reads fine but every order gets 10024: caught at boot, never on camera
+    const blocked = make({ 'POST /v5/order/create': () => err(10024, 'not available to you due to regulatory restrictions') });
+    const b = await blocked.ex.selfCheck();
+    expect(b.ok).toBe(false);
+    expect(b.lines.join(' ')).toMatch(/orders blocked for this account \(Bybit compliance, 10024\)/);
+    const probe = creates(blocked.calls)[0]!;
+    expect(probe.body).toMatchObject({ qty: '0' }); // never a placeable order
   });
 });

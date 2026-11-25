@@ -95,7 +95,7 @@ const check = (name, ok) => {
 
 try {
   if (!attach) {
-    start('npx', ['tsx', 'apps/server/src/main.ts'], { EYELINE_MOCK: '1', PAIR_CODE: '123456', WHISPER: '0', PORT: String(serverPort), DATA_DIR: join(root, '.tmp', 'e2e-sim-data') });
+    start('npx', ['tsx', 'apps/server/src/main.ts'], { EYELINE_MOCK: '1', PAIR_CODE: '123456', WHISPER: '0', PORT: String(serverPort), DATA_DIR: join(root, '.tmp', 'e2e-sim-data'), TELEGRAM_BOT_TOKEN: '', TELEGRAM_SESSION: '' });
     start('npx', ['vite', '--port', '5173', '--strictPort'], {}, join(root, 'apps', 'glasses'));
     await until(async () => (await fetch(`http://localhost:${serverPort}/health`)).ok, 30_000, 'server');
     await until(async () => (await fetch('http://localhost:5173/')).ok, 30_000, 'vite');

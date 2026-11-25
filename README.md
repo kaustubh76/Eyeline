@@ -2,7 +2,7 @@
 
 **Keep eye contact. Your book, the facts and your follow-ups stay in your line of sight.**
 
-EYELINE is a conversation copilot for people who talk about money for a living — fund managers, BD leads, traders, KOLs — on **Even Realities G2**. You keep looking at the person across the table. When a coin comes up, your position is on the lens. When someone states something checkable, it is checked against live market data. When *you* say "I'll trim half my SOL", one tap does it on Binance (testnet). When the meeting ends, the recap is in Telegram and your follow-up to them is one tap away — sent from your own Telegram account.
+EYELINE is a conversation copilot for people who talk about money for a living — fund managers, BD leads, traders, KOLs — on **Even Realities G2**. You keep looking at the person across the table. When a coin comes up, your position is on the lens. When someone states something checkable, it is checked against live market data. When *you* say "I'll trim half my SOL", one tap does it on a testnet exchange (Hyperliquid, Bybit or Binance). When the meeting ends, the recap is in Telegram and your follow-up to them is one tap away — sent from your own Telegram account.
 
 | ![decision](docs/lens/trim.png) | ![fact check](docs/lens/fact-check.png) | ![recap](docs/lens/recap.png) |
 |---|---|---|
@@ -11,7 +11,7 @@ EYELINE is a conversation copilot for people who talk about money for a living �
 *Real frames from the Even Hub simulator (576×288), captured by `npm run e2e:sim`.*
 
 > Built for **Heads Up** (Even Realities × TVM Ventures × Daos Hub).
-> Tracks: **03 · Exchanges & Stocks** (Bybit / Binance testnet) + **01 · Messaging** (Telegram) — one flow from a spoken intent to an order to a follow-up DM. Entered for **Best Telegram integration**.
+> Tracks: **03 · Exchanges & Stocks** (Hyperliquid / Bybit / Binance testnet) + **01 · Messaging** (Telegram) — one flow from a spoken intent to an order to a follow-up DM. Entered for **Best Telegram integration**.
 
 ---
 
@@ -89,14 +89,17 @@ Everything is optional; anything not configured is skipped cleanly and the lens 
 
 | Service | What it does | Setting |
 |---|---|---|
-| **Bybit** testnet **AI sub-account** (Agent Connect OAuth) | your positions, reduce-only trims, capped opens with a protective stop; used first when set | `npm run bybit:login` → `BYBIT_TESTNET_API_KEY/SECRET` |
-| **Binance** USD-M futures **testnet / demo trading** | the same, when Bybit isn't set | `BINANCE_TESTNET_API_KEY/SECRET` (base auto-detected) |
+| **Hyperliquid** testnet through an **API wallet** | your positions, reduce-only trims, capped opens with a protective stop; tried first when set | `HYPERLIQUID_TESTNET_AGENT_KEY` (the account is looked up from it) |
+| **Bybit** testnet **AI sub-account** (Agent Connect OAuth) | the same; the boot self-check detects Bybit's regional block (10024) and moves on | `npm run bybit:login` → `BYBIT_TESTNET_API_KEY/SECRET` |
+| **Binance** USD-M futures **testnet / demo trading** | the same | `BINANCE_TESTNET_API_KEY/SECRET` (base auto-detected) |
 | Market data: Binance futures → **Bybit** → **Hyperliquid** → Binance spot | prices, 24h change, funding — for cards and verdicts | `MARKET_SOURCES` (no keys) |
 | **Telegram bot** | recaps with a one-tap follow-up button, `/book`, `/last`, `/mute`, `/forget`, the 24 h nudge | `TELEGRAM_BOT_TOKEN` (send `/start` once) |
 | **Telegram account** (MTProto) | messages from chats you pick on the lens; replies and the follow-up DM sent as you | `TELEGRAM_API_ID/HASH`, `npm run telegram:login`, `TELEGRAM_WATCH` |
 | **Local Whisper** (default) · Deepgram · OpenAI | speech-to-text | nothing · `DEEPGRAM_API_KEY` · `OPENAI_API_KEY` |
 | Google Calendar / Gmail · Notion | brief from your calendar, follow-up draft to the attendee, reminders · notes and recap pages | `GOOGLE_*` · `NOTION_*` |
 | Local alternatives | notes per coin/person (with Telegram handle), agenda | `data/notes.json`, `data/agenda.json` (see `*.example.json`) |
+
+The first venue whose self-check passes is used (keys valid, orders not blocked); with none, the lens labels the book DEMO. `npm run testnet:seed` opens a small SOL long on that venue so the café demo has a real position to trim.
 
 ---
 
@@ -113,7 +116,7 @@ flowchart LR
   subgraph S[EYELINE server]
     STT[local Whisper / Deepgram] --> KIT
     KIT["@eyeline/conversation-kit<br/>speaker attribution, detection,<br/>calm card engine, ledger"]
-    KIT <--> CTX[market chain with provenance<br/>Bybit / Binance testnet book · fact checker · notes]
+    KIT <--> CTX[market chain with provenance<br/>testnet book: Hyperliquid / Bybit / Binance<br/>fact checker · notes]
     KIT --> ACT[guarded actions: reduce-only / capped opens + stop<br/>Telegram replies as you]
     KIT --> RECAP[recap: Telegram bot + account,<br/>.data, Notion, Gmail, Calendar]
   end
@@ -130,7 +133,7 @@ flowchart LR
 
 - **What you see is what you confirm.** A tap carries the id and revision of the card that was on the lens and how long it had been there; the server executes only if it is the card currently shown, unexpired, and seen for ≥ 400 ms. One card can fill once (its id is the client order id).
 - **1.2-second cancel window.** Every order and every Telegram send shows `SENDING … 2x now to cancel` first; opening the G2 menu also cancels.
-- **Testnet only, enforced in code.** The Bybit and Binance clients refuse to sign for any host except their testnets and demo trading. On Bybit, EYELINE trades an AI sub-account authorized through Bybit's own OAuth, which cannot withdraw or touch your main account. Opens are capped per order and per conversation, with a cooldown; trims are reduce-only; every protective stop is confirmed by the venue, and a stop that fails is shown on the lens — never silently dropped.
+- **Testnet only, enforced in code.** Every exchange client refuses to sign for any host except its testnet (or demo trading). On Hyperliquid the signature itself names the testnet, so mainnet would reject it even if a request got there, and EYELINE trades through an API wallet, which can place orders but cannot withdraw. On Bybit it trades an AI sub-account authorized through Bybit's own OAuth, which cannot withdraw or touch your main account. Opens are capped per order and per conversation, with a cooldown; trims are reduce-only; every protective stop is confirmed by the venue, and a stop that fails is shown on the lens — never silently dropped.
 - **No made-up facts.** NO only with real data for the exact claim; otherwise `??`. The demo's unlock list is labelled DEMO DATA on the lens.
 - **No financial advice.** EYELINE shows your own positions, your own notes and public data. It never suggests a trade; it executes the one *you* said, after your tap.
 - **Your words, your chats.** The mic is on only during a conversation you start or while you hold to dictate. Audio is never stored; transcripts are not stored unless `STORE_TRANSCRIPT=1`. Telegram: only chats you pick reach the lens; nothing is sent without a tap; read state is never touched; **message text is never sent to an AI** (Telegram API terms §1.5) — replies come from context-aware defaults computed locally. The API app is registered as "EYELINE (Unofficial)". `/forget` deletes stored recaps.
@@ -139,11 +142,12 @@ flowchart LR
 ## Verify
 
 ```bash
-npm test          # 109 unit tests: kit 59, glasses 13, server 37
+npm test          # 146 unit tests: kit 59, glasses 13, server 74 (incl. Hyperliquid's official signing vectors)
 npm run typecheck
 npm run e2e       # 15 checks over the real WebSocket protocol, incl. a socket killed mid-conversation and resumed
 node apps/server/scripts/e2e.mjs --spawn --whisper   # + real speech through local Whisper (17 checks, macOS)
 npm run e2e:sim   # 11 checks on the real glasses runtime in the Even Hub simulator, with real taps; saves every frame
+npm run check:hyperliquid  # keyless: the Hyperliquid testnet recovers our signer from 3 signed actions
 ```
 
 ## Open source: `@eyeline/conversation-kit`
@@ -159,14 +163,14 @@ Every Even Hub app that listens to conversations needs the same pipeline. The ki
 
 ## What existed before Nov 23
 
-Nothing in this repository: all code was written during the build week. It uses open-source libraries (`ws`, `vite`, `vitest`, `tsx`, `telegram`/GramJS, `@huggingface/transformers`) and Even Realities' packages (`@evenrealities/even_hub_sdk`, `@evenrealities/pretext`, `evenhub-cli`, `evenhub-simulator`).
+Nothing in this repository: all code was written during the build week. It uses open-source libraries (`ws`, `vite`, `vitest`, `tsx`, `telegram`/GramJS, `@huggingface/transformers`, `@noble/curves`, `@noble/hashes`, `@msgpack/msgpack`) and Even Realities' packages (`@evenrealities/even_hub_sdk`, `@evenrealities/pretext`, `evenhub-cli`, `evenhub-simulator`).
 
 ## Feature requests for the platforms we used
 
 1. **Even Hub:** change a container's border or visibility without a full page rebuild (so a decision can be framed in one cheap write).
 2. **Even Hub:** emit `speakerRole` and `direction` in the simulator, so speaker-aware apps can be tested without hardware.
 3. **Even Hub:** let a plugin publish a small persistent tile (e.g. "your book") while not in the foreground.
-4. **Binance Futures:** an API-key permission scope that allows reduce-only orders only.
+4. **Bybit:** an endpoint that says whether an account may place orders. Keys, balances and positions read fine for an account in a restricted region; only an order reveals the block (10024).
 5. **Telegram:** a Bot API way for a user to grant a bot read/reply access to chosen private chats without Telegram Premium (Business connections need Premium today).
 
 ## Limitations
@@ -175,5 +179,6 @@ Nothing in this repository: all code was written during the build week. It uses 
 - Local Whisper adds roughly 1 s after you stop speaking; Deepgram streaming is faster when a key is set.
 - On Android, the Even app may suspend backgrounded WebViews; EYELINE resumes the session on return, but nothing reaches the lens while suspended.
 - Unlock checks need your own `data/unlocks.json` (same shape as the demo file).
+- Bybit refused every order from the account this was built with (regional restriction, 10024); the self-check catches that at boot and EYELINE uses the next venue.
 
 MIT © 2026 Kaushtubh

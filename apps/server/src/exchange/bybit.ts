@@ -1,6 +1,6 @@
 import { createHmac } from 'node:crypto';
 import { ASSETS, venueSymbol, type Position, type Side } from '@eyeline/conversation-kit';
-import { fetchJson, HttpError, sleep } from '../http.js';
+import { clockOffset, fetchJson, HttpError, sleep } from '../http.js';
 import { roundStep } from './binance.js';
 import type { Exchange, Fill, OrderOptions, SelfCheck, StopResult } from './types.js';
 
@@ -129,11 +129,10 @@ export class BybitTestnet implements Exchange {
   }
 
   async syncTime(): Promise<void> {
-    const t0 = Date.now();
-    const env = await fetchJson<Envelope<{ timeNano?: string }>>(`${this.base}/v5/market/time`, { timeoutMs: this.o.timeoutMs ?? 6000, fetchImpl: this.f });
-    const t1 = Date.now();
-    const server = Number(env.time) || Number(env.result?.timeNano) / 1e6;
-    if (Number.isFinite(server) && server > 0) this.timeOffset = Math.round(server - (t0 + t1) / 2);
+    this.timeOffset = await clockOffset(async () => {
+      const env = await fetchJson<Envelope<{ timeNano?: string }>>(`${this.base}/v5/market/time`, { timeoutMs: this.o.timeoutMs ?? 6000, fetchImpl: this.f });
+      return Number(env.time) || Number(env.result?.timeNano) / 1e6;
+    });
     this.synced = true;
   }
 
@@ -251,10 +250,23 @@ export class BybitTestnet implements Exchange {
       const w = await this.signed<{ list: { totalAvailableBalance?: string; coin?: { coin: string; walletBalance?: string }[] }[] }>('GET', '/v5/account/wallet-balance', { accountType: 'UNIFIED' });
       const acct = w.list?.[0];
       const usdt = Number(acct?.coin?.find((c) => c.coin === 'USDT')?.walletBalance ?? 0);
-      lines.push(`USDT ${usdt.toFixed(2)}${usdt <= 0 ? ' - transfer test USDT to this AI sub-account' : ''}`);
+      lines.push(`USDT ${usdt.toFixed(2)}`);
+      // Bybit answers 10024 ("not available to you due to regulatory restrictions")
+      // to every order from an account it restricts, before it reads the parameters.
+      // Reading keys and balances still works, so only an order shows it. A quantity
+      // of 0 can never be placed, which makes this probe safe; better here than on camera.
+      const blocked = await this.signed('POST', '/v5/order/create', { category: 'linear', symbol: 'BTCUSDT', side: 'Buy', orderType: 'Market', qty: '0' }).then(
+        () => false,
+        (e) => e instanceof BybitError && e.retCode === 10024,
+      );
+      if (blocked) {
+        lines.push('orders blocked for this account (Bybit compliance, 10024)');
+        return { ok: false, lines };
+      }
       const pos = await this.getPositions();
       lines.push(`${pos.length} open position${pos.length === 1 ? '' : 's'}`);
-      return { ok: !key.readOnly, lines };
+      // Usable (the book reads fine), but no order can fill until it has test funds.
+      return { ok: !key.readOnly, lines, ...(usdt <= 0 && !key.readOnly ? { todo: 'transfer test USDT from your testnet main account to this AI sub-account' } : {}) };
     } catch (e) {
       lines.push(`error: ${shortError(e)}`);
       return { ok: false, lines };

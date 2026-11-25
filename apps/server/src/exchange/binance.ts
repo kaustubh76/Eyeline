@@ -1,6 +1,6 @@
 import { createHmac } from 'node:crypto';
 import { fromPerpSymbol, toPerpSymbol, type Position, type Side } from '@eyeline/conversation-kit';
-import { fetchJson, HttpError } from '../http.js';
+import { clockOffset, fetchJson, HttpError } from '../http.js';
 import type { Exchange, Fill, OrderOptions, SelfCheck, StopResult } from './types.js';
 
 /** Account endpoints EYELINE will ever sign requests for. Mainnet is not on the list. */
@@ -93,10 +93,7 @@ export class BinanceFutures implements Exchange {
   }
 
   async syncTime(): Promise<void> {
-    const t0 = Date.now();
-    const j = await this.publicGet<{ serverTime: number }>('/fapi/v1/time');
-    const t1 = Date.now();
-    this.timeOffset = j.serverTime - Math.round((t0 + t1) / 2);
+    this.timeOffset = await clockOffset(async () => (await this.publicGet<{ serverTime: number }>('/fapi/v1/time')).serverTime);
   }
 
   async signed<T>(method: 'GET' | 'POST' | 'DELETE', path: string, params: Record<string, string | number | boolean>, retried = false): Promise<T> {
@@ -179,7 +176,7 @@ export class BinanceFutures implements Exchange {
       lines.push(`position mode ${(await this.isDualSide()) ? 'hedge' : 'one-way'}`);
       const pos = await this.getPositions();
       lines.push(`${pos.length} open position${pos.length === 1 ? '' : 's'}`);
-      return { ok: true, lines };
+      return { ok: true, lines, ...(Number(usdt?.availableBalance ?? 0) <= 0 ? { todo: 'get test USDT from the futures testnet faucet' } : {}) };
     } catch (e) {
       lines.push(`error: ${(e as Error).message}`);
       return { ok: false, lines };

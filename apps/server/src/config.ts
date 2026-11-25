@@ -65,6 +65,13 @@ export function loadConfig() {
       cooldownMs: num('ACTION_COOLDOWN_MS', 3000),
     },
 
+    /** Hyperliquid TESTNET through an API wallet (trades, cannot withdraw). Tried first when set. */
+    hyperliquid: {
+      agentKey: env('HYPERLIQUID_TESTNET_AGENT_KEY'),
+      /** The account holding the positions; looked up from the API wallet when unset. */
+      account: env('HYPERLIQUID_TESTNET_ACCOUNT'),
+    },
+
     /** Bybit AI sub-account on the testnet (npm run bybit:login). Used before Binance when set. */
     bybit: {
       key: env('BYBIT_TESTNET_API_KEY'),

@@ -188,6 +188,8 @@ async function verifyKey(apiKey, apiSecret) {
 
 /* ------------------------------- .env ------------------------------- */
 
+const ENV_HEADER = '# --- Bybit testnet AI sub-account (npm run bybit:login) ---';
+
 function upsertEnv(values) {
   const original = existsSync(ENV_FILE) ? readFileSync(ENV_FILE, 'utf8') : '';
   const mode = existsSync(ENV_FILE) ? statSync(ENV_FILE).mode & 0o777 : 0o600;
@@ -199,10 +201,16 @@ function upsertEnv(values) {
     if (i >= 0) lines[i] = `${k}=${v}`;
     else missing.push(`${k}=${v}`);
   }
+  // Keep the block together: a key that went missing goes back under the
+  // block's header (or next to its siblings), not into a second block.
+  const header = lines.indexOf(ENV_HEADER);
+  const sibling = lines.findIndex((l) => /^BYBIT_TESTNET_[A-Z_]+=/.test(l));
+  if (missing.length && header >= 0) lines.splice(header + 1, lines[header + 1] === '' ? 1 : 0, ...missing);
+  else if (missing.length && sibling >= 0) lines.splice(sibling, 0, ...missing);
   let out = lines.join('\n');
-  if (missing.length) {
+  if (missing.length && header < 0 && sibling < 0) {
     if (out.length && !out.endsWith('\n')) out += '\n';
-    out += `\n# --- Bybit testnet AI sub-account (npm run bybit:login) ---\n${missing.join('\n')}\n`;
+    out += `\n${ENV_HEADER}\n${missing.join('\n')}\n`;
   }
   const tmp = `${ENV_FILE}.${process.pid}.tmp`;
   writeFileSync(tmp, out, { mode });

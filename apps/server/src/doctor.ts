@@ -13,7 +13,6 @@ const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
 const config = loadConfig();
 const notes: string[] = [];
 const s = await buildServices({ ...config, telegram: { ...config.telegram } }, root, (m) => notes.push(m));
-s.bot?.stop();
 await s.ready;
 const ok = (b: boolean) => (b ? ' OK ' : 'MISS');
 const line = (b: boolean, label: string, detail: string) => console.log(`[${ok(b)}] ${label.padEnd(18)} ${detail}`);
@@ -24,12 +23,27 @@ const up = s.market.health().filter((h) => h.up && h.name !== 'snapshot' && h.na
 line(Boolean(q && !q.synthetic), 'market data', q ? `SOL ${fmtPrice(q.price)} from ${q.source}${q.synthetic ? ' (NOT live)' : ''}; funding ${q.fundingPct !== undefined ? `${fmtPct(q.fundingPct, 4)} from ${q.fundingSource}` : 'n/a'}` : 'no source answered');
 line(up.length > 0, 'venues up', s.market.health().map((h) => `${h.name}${h.up ? '' : ' (down)'}`).join(', '));
 const check = await s.exchange.selfCheck();
-line(!s.exchange.demo && check.ok, 'exchange', `${s.exchange.venue} | ${check.lines.join(' | ')}${s.exchange.demo ? ' -> npm run bybit:login (Bybit testnet AI sub-account) or set BINANCE_TESTNET_API_KEY/SECRET for real testnet orders' : ''}`);
+line(!s.exchange.demo && check.ok && !check.todo, 'exchange', `${s.exchange.venue} | ${check.lines.join(' | ')}${s.exchange.demo ? ' -> for real testnet orders set HYPERLIQUID_TESTNET_AGENT_KEY (an API wallet), run npm run bybit:login, or set BINANCE_TESTNET_API_KEY/SECRET' : check.todo ? ` -> ${check.todo}` : ''}`);
 line(s.sttName() !== 'none', 'speech-to-text', s.sttName() !== 'none' ? s.sttName() : config.stt.whisper ? 'local Whisper unavailable: npm install --include=optional, or set DEEPGRAM_API_KEY' : 'off: set WHISPER=1 (local, free) or DEEPGRAM_API_KEY');
 if (s.bot) {
-  const me = await s.bot.me().catch((e) => ({ error: (e as Error).message }) as { error: string });
-  const good = !('error' in me);
-  line(good && s.bot.linked, 'telegram bot', good ? `@${(me as { username?: string }).username}${s.bot.linked ? ' | linked' : ' | send /start to it once'}` : `token rejected: ${(me as { error: string }).error}`);
+  const bot = s.bot;
+  const me = await bot.me().catch((e) => ({ error: (e as Error).message }) as { error: string });
+  if ('error' in me) line(false, 'telegram bot', `token rejected: ${me.error}`);
+  else {
+    const hook = await bot.webhookUrl().catch(() => null);
+    // A 409 here means something else is long-polling this bot right now (a running server is fine).
+    const waiting = !bot.linked && !hook ? await bot.pendingStart().catch((e) => ({ error: (e as Error).message })) : null;
+    const state = hook
+      ? `webhook set by another app (${new URL(hook).host}): EYELINE polls, so it gets nothing - remove it (deleteWebhook) or use a new bot`
+      : bot.linked
+        ? 'linked'
+        : waiting && 'from' in waiting
+          ? `/start from ${waiting.from} is waiting - npm run dev:server links it`
+          : waiting && 'error' in waiting && /409|conflict/i.test(waiting.error)
+            ? 'another process is polling this bot - stop it, then send /start'
+            : `send /start to @${me.username} while npm run dev:server runs`;
+    line(bot.linked && !hook, 'telegram bot', `@${me.username} | ${state}`);
+  }
 } else line(false, 'telegram bot', 'TELEGRAM_BOT_TOKEN not set');
 if (s.tgUser) line(s.tgUser.ready, 'telegram account', s.tgUser.ready ? `${s.tgUser.self?.name}${s.tgUser.self?.username ? ` (@${s.tgUser.self.username})` : ''} | watching: ${config.telegram.watch.join(', ') || 'nothing - set TELEGRAM_WATCH'}` : 'session not authorised: npm run telegram:login');
 else line(false, 'telegram account', config.telegram.apiId ? 'run npm run telegram:login and set TELEGRAM_SESSION' : 'TELEGRAM_API_ID/HASH not set (my.telegram.org)');

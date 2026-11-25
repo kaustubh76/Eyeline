@@ -85,6 +85,9 @@ if (services.bot) {
     }
     return result;
   });
+  // Poll only now that every handler exists: an early /book or button tap is never "unknown".
+  bot.start();
+  void bot.webhookUrl().then((url) => url && log(`telegram bot: a webhook is set (${new URL(url).host}), so polling gets no updates - remove it with deleteWebhook or use another bot`), () => undefined);
 }
 
 /* ------------------------------ HTTP + WebSocket ------------------------------ */

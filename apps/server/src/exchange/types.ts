@@ -31,6 +31,8 @@ export interface OrderOptions {
 export interface SelfCheck {
   ok: boolean;
   lines: string[];
+  /** Usable, but something must happen before an order can fill (e.g. no test funds yet). */
+  todo?: string;
 }
 
 /** Everything EYELINE needs from a venue: the book, and safe actions on it. */

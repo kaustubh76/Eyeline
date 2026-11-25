@@ -6,6 +6,7 @@ import { loadRecaps, Nudges } from './delivery.js';
 import { BinanceFutures, TESTNET_CANDIDATES } from './exchange/binance.js';
 import { BybitTestnet } from './exchange/bybit.js';
 import { DemoExchange } from './exchange/demo.js';
+import { HyperliquidTestnet } from './exchange/hyperliquid.js';
 import type { Exchange } from './exchange/types.js';
 import { FactChecker, loadUnlocks } from './facts.js';
 import { AgendaChain, LocalAgenda, type AgendaSource } from './integrations/agenda.js';
@@ -107,35 +108,47 @@ export async function buildServices(config: Config, rootDir: string, log: (m: st
     };
   }
 
-  /** Testnet venues in a fixed order - Bybit AI sub-account, then Binance - else the labelled demo book. */
+  /**
+   * Testnet venues in a fixed order - Hyperliquid API wallet, Bybit AI
+   * sub-account, Binance - else the labelled demo book. A venue is used only
+   * when its self-check passes (keys valid, trading not blocked).
+   */
   const pickExchange = async () => {
     if (config.forceMock) return;
-    if (config.bybit.key && config.bybit.secret) {
+    const limits = { maxNotionalUsd: config.binance.maxNotionalUsd, leverage: config.binance.leverage };
+    const { hyperliquid: hl, bybit, binance } = config;
+    const candidates: { name: string; detail?: string; make: () => Promise<Exchange | null> }[] = [];
+    if (hl.agentKey) candidates.push({ name: 'Hyperliquid', make: async () => new HyperliquidTestnet({ privateKey: hl.agentKey!, account: hl.account, ...limits }) });
+    if (bybit.key && bybit.secret) {
+      candidates.push({ name: 'Bybit', detail: bybit.subUid ? ` (AI sub-account ${bybit.subUid})` : '', make: async () => new BybitTestnet({ apiKey: bybit.key!, apiSecret: bybit.secret!, base: bybit.base, ...limits }) });
+    }
+    if (binance.key && binance.secret) {
+      candidates.push({
+        name: 'Binance',
+        make: async () => {
+          const opts = { apiKey: binance.key!, apiSecret: binance.secret!, ...limits };
+          const base = binance.testnetBase ?? (await BinanceFutures.detectBase(opts));
+          if (base) return new BinanceFutures({ ...opts, accountBase: base });
+          log('exchange: Binance keys were rejected by both the futures testnet and demo trading');
+          return null;
+        },
+      });
+    }
+    for (const [i, c] of candidates.entries()) {
+      const next = i < candidates.length - 1 ? 'trying the next venue' : 'using the demo book';
       try {
-        const real = new BybitTestnet({ apiKey: config.bybit.key, apiSecret: config.bybit.secret, base: config.bybit.base, maxNotionalUsd: config.binance.maxNotionalUsd, leverage: config.binance.leverage });
+        const real = await c.make();
+        if (!real) continue;
         const check = await real.selfCheck();
-        log(`exchange: ${real.venue}${config.bybit.subUid ? ` (AI sub-account ${config.bybit.subUid})` : ''} | ${check.lines.join(' | ')}`);
+        log(`exchange: ${real.venue}${c.detail ?? ''} | ${check.lines.join(' | ')}${check.todo ? ` | TODO: ${check.todo}` : ''}`);
         if (check.ok) {
           exchange = real;
           return;
         }
-        log('exchange: Bybit self-check failed - trying the next venue');
+        log(`exchange: ${c.name} self-check failed - ${next}`);
       } catch (e) {
-        log(`exchange: Bybit: ${(e as Error).message}`);
+        log(`exchange: ${c.name}: ${(e as Error).message} - ${next}`);
       }
-    }
-    if (config.binance.key && config.binance.secret) {
-      const opts = { apiKey: config.binance.key, apiSecret: config.binance.secret, maxNotionalUsd: config.binance.maxNotionalUsd, leverage: config.binance.leverage };
-      const base = config.binance.testnetBase ?? (await BinanceFutures.detectBase(opts));
-      if (!base) {
-        log('exchange: Binance keys were rejected by both the futures testnet and demo trading - using the demo book');
-        return;
-      }
-      const real = new BinanceFutures({ ...opts, accountBase: base });
-      const check = await real.selfCheck();
-      log(`exchange: ${real.venue} (${base}) | ${check.lines.join(' | ')}`);
-      if (check.ok) exchange = real;
-      else log('exchange: self-check failed - using the demo book');
     }
   };
 
@@ -146,7 +159,9 @@ export async function buildServices(config: Config, rootDir: string, log: (m: st
     await Promise.all(jobs);
   })();
 
-  bot?.start();
+  // The bot only sends from here. Polling (which answers /start and buttons) is
+  // started by the server once its handlers exist, so the doctor and the
+  // terminal demo never consume or answer an update.
   const nudges = new Nudges(store, bot, market, log);
 
   const services: Services = {

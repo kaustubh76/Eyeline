@@ -96,6 +96,23 @@ export class TelegramBot {
     return this.call<{ username?: string; first_name?: string }>('getMe', {});
   }
 
+  /** A webhook set by another app means long polling never sees an update. */
+  async webhookUrl(): Promise<string | null> {
+    const info = await this.call<{ url?: string }>('getWebhookInfo', {});
+    return info.url ? info.url : null;
+  }
+
+  /**
+   * Who is waiting to be linked: the sender of an unanswered /start. Peeks
+   * without consuming (an update is only confirmed by a later, higher offset)
+   * and without changing allowed_updates.
+   */
+  async pendingStart(): Promise<{ from: string } | null> {
+    const updates = await this.call<Update[]>('getUpdates', { offset: this.offset, timeout: 0, limit: 50 });
+    const m = updates.map((u) => u.message).find((x) => /^\/start(@\w+)?(\s|$)/i.test(x?.text?.trim() ?? ''));
+    return m ? { from: m.from?.first_name ?? 'someone' } : null;
+  }
+
   onCommand(name: string, h: CommandHandler): void {
     this.commands.set(name, h);
   }
