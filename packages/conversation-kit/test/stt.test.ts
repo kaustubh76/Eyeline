@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
+import { sttKeyterms } from '../src/assets.js';
 import { pcmToWav, Vad } from '../src/pcm.js';
-import { ChunkedStt, DeepgramStt, type WsCtor } from '../src/stt.js';
+import { ChunkedStt, DEFAULT_ENDPOINTING_MS, DeepgramStt, deepgramFailure, FallbackStt, type WsCtor } from '../src/stt.js';
 import type { TranscriptSegment } from '../src/types.js';
 
 /** Minimal fake of the WebSocket API used by DeepgramStt. */
@@ -26,8 +27,17 @@ class FakeWs {
       this.onopen?.({});
     }, 0);
   }
+  /** Like Deepgram: answer CloseStream with Metadata, then close. Off to script late results by hand. */
+  autoClose = true;
   send(d: unknown) {
     this.sent.push(d);
+    if (this.autoClose && typeof d === 'string' && d.includes('CloseStream')) {
+      setTimeout(() => {
+        this.deliver({ type: 'Metadata', request_id: 'fake' });
+        this.readyState = 3;
+        this.onclose?.({ code: 1000 });
+      }, 5);
+    }
   }
   close() {
     this.readyState = 3;
@@ -42,6 +52,31 @@ class FakeWs {
   }
 }
 const Fake = FakeWs as unknown as WsCtor;
+
+/** A handshake Deepgram refuses, the way the `ws` package reports it. */
+class RejectWs {
+  readyState = 0;
+  binaryType = 'blob';
+  onopen: ((ev: unknown) => void) | null = null;
+  onerror: ((ev: unknown) => void) | null = null;
+  onclose: ((ev: { code?: number; reason?: string }) => void) | null = null;
+  onmessage: ((ev: { data: unknown }) => void) | null = null;
+  constructor(
+    public url: string,
+    public protocols: string[],
+  ) {
+    setTimeout(() => {
+      this.onerror?.({ message: 'Unexpected server response: 401' });
+      this.readyState = 3;
+      this.onclose?.({ code: 1006 });
+    }, 0);
+  }
+  send() {}
+  close() {
+    this.readyState = 3;
+  }
+}
+const Reject = RejectWs as unknown as WsCtor;
 
 const tone = (ms: number, amp = 0.3) => {
   const n = (16_000 * ms) / 1000;
@@ -121,7 +156,8 @@ describe('DeepgramStt', () => {
     for (let i = 0; i < 30; i++) stt.push({ pcm: tone(100), role: 'other', tMs: i * 100 }); // 0-3 s
     first.deliver(result('funding on SOL is negative', 0.5, 1.5, { is_final: true, speech_final: true })); // final up to 2.0 s
     first.drop();
-    await new Promise((r) => setTimeout(r, 500));
+    // Wait for the reconnected socket to be open (a fixed sleep raced the 400 ms backoff under load).
+    for (const end = Date.now() + 3000; (FakeWs.last === first || FakeWs.last.readyState !== 1) && Date.now() < end; ) await new Promise((r) => setTimeout(r, 20));
     const second = FakeWs.last;
     expect(second).not.toBe(first);
     expect(second.sent.length).toBe(10); // frames from 2.0 s to 3.0 s replayed
@@ -129,6 +165,102 @@ describe('DeepgramStt', () => {
     expect(segs[1]).toMatchObject({ text: 'are you still long', startMs: 2100, endMs: 2900 });
     expect(statuses).toContain('reconnecting');
     await stt.stop();
+  });
+
+  it('keeps results Deepgram sends after CloseStream (regression: last sentence lost on stop)', async () => {
+    FakeWs.all = [];
+    const segs: TranscriptSegment[] = [];
+    const stt = new DeepgramStt({ apiKey: 'DG', WebSocketImpl: Fake });
+    stt.onSegment((s) => s.isFinal && segs.push(s));
+    await stt.start();
+    const ws = FakeWs.last;
+    ws.autoClose = false;
+    setTimeout(() => {
+      ws.deliver(result('I will send you the deck by Thursday', 3.0, 1.4, { is_final: true }));
+      ws.deliver({ type: 'Metadata', request_id: 'r1' });
+    }, 800); // later than the old fixed 600 ms wait
+    const t0 = Date.now();
+    await stt.stop();
+    expect(segs.map((s) => s.text)).toEqual(['I will send you the deck by Thursday']);
+    expect(Date.now() - t0).toBeLessThan(2000); // returned on Metadata, not at the 3 s timeout
+  });
+
+  it('stops waiting at the close timeout if Deepgram goes quiet', async () => {
+    FakeWs.all = [];
+    const stt = new DeepgramStt({ apiKey: 'DG', WebSocketImpl: Fake, closeTimeoutMs: 80 });
+    await stt.start();
+    FakeWs.last.autoClose = false;
+    const t0 = Date.now();
+    await stt.stop();
+    expect(Date.now() - t0).toBeLessThan(500);
+  });
+
+  it('says why the connection was refused instead of a generic failure', async () => {
+    await expect(new DeepgramStt({ apiKey: 'bad', WebSocketImpl: Reject }).start()).rejects.toThrow('Deepgram rejected the API key (401)');
+    expect(deepgramFailure('Unexpected server response: 402')).toBe('Deepgram: out of credits (402)');
+    expect(deepgramFailure('Unexpected server response: 429')).toBe('Deepgram: rate limited (429)');
+    expect(deepgramFailure('getaddrinfo ENOTFOUND api.deepgram.com')).toBe('Deepgram connection failed: getaddrinfo ENOTFOUND api.deepgram.com');
+    expect(deepgramFailure()).toBe('Deepgram connection failed');
+  });
+
+  it('passes model, language and endpointing to Deepgram', async () => {
+    FakeWs.all = [];
+    const tuned = new DeepgramStt({ apiKey: 'DG', model: 'nova-3-general', language: 'multi', endpointingMs: 500, WebSocketImpl: Fake });
+    await tuned.start();
+    const url = new URL(FakeWs.last.url);
+    expect([url.searchParams.get('model'), url.searchParams.get('language'), url.searchParams.get('endpointing')]).toEqual(['nova-3-general', 'multi', '500']);
+    await tuned.stop();
+    const plain = new DeepgramStt({ apiKey: 'DG', WebSocketImpl: Fake });
+    await plain.start();
+    expect(new URL(FakeWs.last.url).searchParams.get('endpointing')).toBe(String(DEFAULT_ENDPOINTING_MS));
+    await plain.stop();
+  });
+});
+
+describe('FallbackStt', () => {
+  it('starts the fallback when the primary is refused, and keeps audio pushed meanwhile', async () => {
+    const reasons: string[] = [];
+    const segs: string[] = [];
+    let built = 0;
+    const stt = new FallbackStt({
+      primary: new DeepgramStt({ apiKey: 'bad', WebSocketImpl: Reject }),
+      fallback: () => {
+        built++;
+        return new ChunkedStt({ transcribe: async () => 'are you still long solana' });
+      },
+      onFallback: (r) => reasons.push(r),
+    });
+    stt.onSegment((s) => segs.push(s.text));
+    const starting = stt.start();
+    for (let i = 0; i < 5; i++) stt.push({ pcm: new Uint8Array(3200), role: 'other', tMs: i * 100 }); // arrives before start settles
+    await starting;
+    for (let i = 0; i < 15; i++) stt.push({ pcm: tone(100), role: 'other', tMs: 500 + i * 100 });
+    for (let i = 0; i < 8; i++) stt.push({ pcm: new Uint8Array(3200), role: 'other', tMs: 2000 + i * 100 });
+    await stt.stop();
+    expect(built).toBe(1);
+    expect(reasons).toEqual(['Deepgram rejected the API key (401)']);
+    expect(stt.reason).toBe('Deepgram rejected the API key (401)');
+    expect(segs).toEqual(['are you still long solana']);
+  });
+
+  it('never builds the fallback while the primary works', async () => {
+    FakeWs.all = [];
+    let built = 0;
+    const segs: string[] = [];
+    const stt = new FallbackStt({
+      primary: new DeepgramStt({ apiKey: 'DG', WebSocketImpl: Fake }),
+      fallback: () => {
+        built++;
+        return new ChunkedStt({ transcribe: async () => 'x' });
+      },
+    });
+    stt.onSegment((s) => s.isFinal && segs.push(s.text));
+    await stt.start();
+    FakeWs.last.deliver(result('hello', 0, 1, { is_final: true, speech_final: true }));
+    await stt.stop();
+    expect(built).toBe(0);
+    expect(stt.reason).toBeNull();
+    expect(segs).toEqual(['hello']);
   });
 });
 
@@ -204,5 +336,17 @@ describe('pcmToWav', () => {
     expect(v.getUint32(24, true)).toBe(16000);
     expect(v.getUint32(40, true)).toBe(3200);
     expect(wav.byteLength).toBe(3244);
+  });
+});
+
+describe('sttKeyterms', () => {
+  it('boosts the people first, then action words and tickers, never the known mishearings', () => {
+    const terms = sttKeyterms(['Rahul', 'rahul']);
+    expect(terms[0]).toBe('Rahul');
+    for (const t of ['trim', 'stop loss', 'funding', 'SOL', 'ETH', 'BTC', 'HYPE', 'solana', 'bitcoin']) expect(terms).toContain(t);
+    for (const t of ['soul', 'sole', 'hyp', 'OP']) expect(terms).not.toContain(t);
+    expect(new Set(terms.map((t) => t.toLowerCase())).size).toBe(terms.length);
+    expect(terms.length).toBeLessThanOrEqual(90);
+    expect(sttKeyterms([], 5)).toHaveLength(5);
   });
 });

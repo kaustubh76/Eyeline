@@ -150,3 +150,17 @@ describe('speaker inference when the audio has no role', () => {
     expect(followupOwner("I'll send you the deck", 'unknown')).toBe('unknown');
   });
 });
+
+describe('what Deepgram actually returns (live, 2026-11-25)', () => {
+  // Verbatim nova-3 transcripts of synthesized speech: tickers come back as words ("soul", "HYP").
+  it('still finds the question, the claim and the trim', () => {
+    expect(detect('Wait, are you still long solana?', 'unknown').find((d) => d.kind === 'position_question')).toMatchObject({ symbol: 'SOL' });
+    expect(detect('Funding on HYP is negative right now, shots are crowded.', 'unknown').find((d) => d.kind === 'claim')).toMatchObject({ topic: 'funding', symbol: 'HYPE', sign: -1 });
+    expect(detect("I'll trim half my soul into this bounce.", 'unknown').find((d) => d.kind === 'manage')).toMatchObject({ symbol: 'SOL' });
+  });
+
+  it('a misheard ticker never counts without trading context', () => {
+    expect(findAssets('bless your soul, what a week')).toEqual([]);
+    expect(findAssets('hyp hyp hooray')).toEqual([]);
+  });
+});

@@ -23,7 +23,8 @@ export const ASSETS: AssetDef[] = [
   { symbol: 'BNB', aliases: ['bnb', 'binance coin'] },
   { symbol: 'XRP', aliases: ['xrp', 'ripple'] },
   { symbol: 'DOGE', aliases: ['dogecoin', 'doge'] },
-  { symbol: 'HYPE', aliases: ['hyperliquid'], ambiguous: ['hype'] },
+  // Deepgram writes the spoken ticker as 'HYP'; like 'soul' for SOL it only counts next to trading words
+  { symbol: 'HYPE', aliases: ['hyperliquid'], ambiguous: ['hype', 'hyp'] },
   { symbol: 'ARB', aliases: ['arbitrum'], ambiguous: ['arb'] },
   { symbol: 'OP', aliases: [], ambiguous: ['op', 'optimism'] },
   { symbol: 'AVAX', aliases: ['avax'], ambiguous: ['avalanche'] },
@@ -91,4 +92,34 @@ export function toPerpSymbol(symbol: string): string {
 export function fromPerpSymbol(perp: string): string {
   for (const a of ASSETS) if (a.venues?.binance?.id === perp) return a.symbol;
   return perp.replace(/USDT$/, '');
+}
+
+/** The words EYELINE's cues hinge on; misheard, they lose a card ("trim" -> "try"). */
+const STT_ACTION_TERMS = ['trim', 'take profit', 'stop loss', 'funding', 'shorts', 'longs', 'unlock', 'liquidation', 'leverage', 'perps'];
+
+/**
+ * Vocabulary to boost in speech-to-text (Deepgram keyterm prompting): the
+ * people you are meeting first, then the action words, then every ticker
+ * (in capitals, so it is also written that way) and coin name. Tickers of two
+ * letters and the known mishearings ("soul") are left out: boosting them would
+ * make the errors more likely, not less. Live, without tickers and verbs,
+ * "I'll trim half my SOL" came back as "I'll try half my soul".
+ */
+export function sttKeyterms(extra: string[] = [], max = 90): string[] {
+  const out: string[] = [];
+  const seen = new Set<string>();
+  const add = (term: string) => {
+    const t = term.trim();
+    if (t && !seen.has(t.toLowerCase())) {
+      seen.add(t.toLowerCase());
+      out.push(t);
+    }
+  };
+  extra.forEach(add);
+  STT_ACTION_TERMS.forEach(add);
+  for (const a of ASSETS) {
+    if (a.symbol.length >= 3) add(a.symbol);
+    for (const alias of a.aliases) if (alias.length > 3) add(alias);
+  }
+  return out.slice(0, max);
 }

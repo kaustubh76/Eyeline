@@ -59,8 +59,28 @@ export interface DeepgramOptions {
   WebSocketImpl?: WsCtor;
   /** Seconds of not-yet-transcribed audio kept for replay after a reconnect. */
   replaySeconds?: number;
+  /** Silence (ms) that ends an utterance. Too short splits a spoken command at a natural pause. */
+  endpointingMs?: number;
+  /** How long stop() waits for Deepgram's last results after CloseStream. */
+  closeTimeoutMs?: number;
   onStatus?: (status: 'open' | 'reconnecting' | 'closed', detail?: string) => void;
 }
+
+/** Turn a handshake failure ("Unexpected server response: 401") into a reason a person can act on. */
+export function deepgramFailure(detail?: string): string {
+  const code = Number(/\b([45]\d\d)\b/.exec(detail ?? '')?.[1]);
+  if (code === 401) return 'Deepgram rejected the API key (401)';
+  if (code === 402) return 'Deepgram: out of credits (402)';
+  if (code === 403) return 'Deepgram: key lacks permission (403)';
+  if (code === 429) return 'Deepgram: rate limited (429)';
+  return `Deepgram connection failed${code ? ` (${code})` : detail ? `: ${detail}` : ''}`;
+}
+
+const errorText = (ev: unknown): string | undefined => {
+  const e = ev as { message?: unknown; error?: { message?: unknown } } | null;
+  const m = e?.message ?? e?.error?.message;
+  return typeof m === 'string' && m ? m : undefined;
+};
 
 interface DeepgramResult {
   type?: string;
@@ -73,6 +93,12 @@ interface DeepgramResult {
 }
 
 const OPEN = 1;
+/**
+ * Default end-of-utterance silence. Measured live (nova-3, mid-conversation,
+ * "I'll trim [600 ms pause] half my SOL"): 300 ms split the command 3/3 times,
+ * 500 ms kept it whole 3/3 for ~250 ms more latency (final ~1 s after speech).
+ */
+export const DEFAULT_ENDPOINTING_MS = 500;
 
 /**
  * Streaming STT over Deepgram's live WebSocket API.
@@ -96,6 +122,8 @@ export class DeepgramStt extends BaseStt {
   private retryTimer: ReturnType<typeof setTimeout> | null = null;
   private flushTimer: ReturnType<typeof setTimeout> | null = null;
   private attempt = 0;
+  /** Set while stop() waits for Deepgram to finish (its Metadata message or its close). */
+  private closing: (() => void) | null = null;
 
   constructor(private readonly o: DeepgramOptions) {
     super();
@@ -111,7 +139,7 @@ export class DeepgramStt extends BaseStt {
       interim_results: 'true',
       smart_format: 'true',
       punctuate: 'true',
-      endpointing: '300',
+      endpointing: String(this.o.endpointingMs ?? DEFAULT_ENDPOINTING_MS),
       utterance_end_ms: '1000',
     });
     for (const k of this.o.keyterms ?? []) params.append('keyterm', k);
@@ -133,6 +161,7 @@ export class DeepgramStt extends BaseStt {
     ws.binaryType = 'arraybuffer';
     return new Promise<void>((resolve, reject) => {
       let opened = false;
+      let failure: string | undefined;
       ws.onopen = () => {
         opened = true;
         this.ws = ws;
@@ -144,14 +173,16 @@ export class DeepgramStt extends BaseStt {
         this.o.onStatus?.('open');
         resolve();
       };
-      ws.onerror = () => {
-        if (initial && !opened) reject(new Error('Deepgram connection failed'));
+      ws.onerror = (ev) => {
+        failure = errorText(ev) ?? failure;
+        if (initial && !opened) reject(new Error(deepgramFailure(failure)));
       };
       ws.onclose = (ev) => {
         if (this.ws === ws) this.ws = null;
+        this.closing?.();
         this.emitPending();
         if (!opened && initial) {
-          reject(new Error(`Deepgram closed during connect (${ev?.code ?? '?'})`));
+          reject(new Error(failure ? deepgramFailure(failure) : `Deepgram closed during connect (${ev?.code ?? '?'})`));
           return;
         }
         if (this.started) this.scheduleReconnect(ev?.reason);
@@ -182,6 +213,11 @@ export class DeepgramStt extends BaseStt {
     }
     if (msg.type === 'UtteranceEnd') {
       this.emitPending();
+      return;
+    }
+    if (msg.type === 'Metadata') {
+      // Deepgram's last message after CloseStream: every result has been delivered.
+      this.closing?.();
       return;
     }
     if (msg.type !== 'Results') return;
@@ -235,9 +271,18 @@ export class DeepgramStt extends BaseStt {
     this.retryTimer = null;
     const ws = this.ws;
     if (ws && ws.readyState === OPEN) {
+      // Deepgram transcribes what it still holds, sends the last results, then Metadata, then closes.
+      // Wait for that (not a fixed delay) so the final sentence of a conversation is never cut off.
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const done = new Promise<void>((r) => {
+        this.closing = r;
+        timer = setTimeout(r, this.o.closeTimeoutMs ?? 3000);
+      });
       ws.send(JSON.stringify({ type: 'CloseStream' }));
-      await new Promise((r) => setTimeout(r, 600));
-      ws.close();
+      await done;
+      clearTimeout(timer);
+      this.closing = null;
+      if (ws.readyState === OPEN) ws.close();
     }
     this.ws = null;
     this.emitPending();
@@ -353,6 +398,77 @@ export class ChunkedStt extends BaseStt {
 }
 
 /* ------------------------------ Scripted (tests / demo replay) ------------------------------ */
+
+/* ------------------------------ Fallback (first engine that starts wins) ------------------------------ */
+
+export interface FallbackSttOptions {
+  primary: SttEngine;
+  /** Built only if the primary fails to start (e.g. local Whisper when Deepgram is unreachable). */
+  fallback: () => SttEngine | Promise<SttEngine>;
+  onFallback?: (reason: string) => void;
+}
+
+/**
+ * Starts the primary engine; if that throws (rejected key, no credits, no
+ * network), starts the fallback instead, so a conversation still begins.
+ * Audio pushed before start() settles is replayed into whichever engine wins.
+ */
+export class FallbackStt implements SttEngine {
+  private active: SttEngine;
+  private readonly listeners = new Set<SegmentListener>();
+  private detach: () => void;
+  private early: PcmFrame[] | null = [];
+  /** Why the primary was abandoned, or null while it is in use. */
+  reason: string | null = null;
+
+  constructor(private readonly o: FallbackSttOptions) {
+    this.active = o.primary;
+    this.detach = this.forward(o.primary);
+  }
+
+  private forward(e: SttEngine): () => void {
+    return e.onSegment((seg) => {
+      for (const l of this.listeners) l(seg);
+    });
+  }
+
+  onSegment(l: SegmentListener): () => void {
+    this.listeners.add(l);
+    return () => this.listeners.delete(l);
+  }
+
+  async start(): Promise<void> {
+    try {
+      await this.o.primary.start();
+    } catch (e) {
+      this.reason = (e as Error).message;
+      this.detach();
+      await this.o.primary.stop().catch(() => undefined);
+      const next = await this.o.fallback();
+      this.detach = this.forward(next);
+      this.active = next;
+      this.o.onFallback?.(this.reason);
+      await next.start();
+      for (const f of this.early ?? []) next.push(f);
+    } finally {
+      this.early = null;
+    }
+  }
+
+  push(frame: PcmFrame): void {
+    this.early?.push(frame);
+    this.active.push(frame);
+  }
+
+  flush(): void {
+    this.active.flush?.();
+  }
+
+  async stop(): Promise<void> {
+    await this.active.stop();
+    this.detach();
+  }
+}
 
 /** Emits pre-written segments; used for the deterministic demo and tests. */
 export class ScriptedStt extends BaseStt {
