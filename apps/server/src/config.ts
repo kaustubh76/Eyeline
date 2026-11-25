@@ -65,6 +65,15 @@ export function loadConfig() {
       cooldownMs: num('ACTION_COOLDOWN_MS', 3000),
     },
 
+    /** Bybit AI sub-account on the testnet (npm run bybit:login). Used before Binance when set. */
+    bybit: {
+      key: env('BYBIT_TESTNET_API_KEY'),
+      secret: env('BYBIT_TESTNET_API_SECRET'),
+      /** Account endpoints: Bybit testnet or demo trading only. */
+      base: env('BYBIT_TESTNET_BASE') ?? 'https://api-testnet.bybit.com',
+      subUid: env('BYBIT_TESTNET_SUB_UID'),
+    },
+
     google: {
       clientId: env('GOOGLE_CLIENT_ID'),
       clientSecret: env('GOOGLE_CLIENT_SECRET'),

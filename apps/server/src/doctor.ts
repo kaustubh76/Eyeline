@@ -24,7 +24,7 @@ const up = s.market.health().filter((h) => h.up && h.name !== 'snapshot' && h.na
 line(Boolean(q && !q.synthetic), 'market data', q ? `SOL ${fmtPrice(q.price)} from ${q.source}${q.synthetic ? ' (NOT live)' : ''}; funding ${q.fundingPct !== undefined ? `${fmtPct(q.fundingPct, 4)} from ${q.fundingSource}` : 'n/a'}` : 'no source answered');
 line(up.length > 0, 'venues up', s.market.health().map((h) => `${h.name}${h.up ? '' : ' (down)'}`).join(', '));
 const check = await s.exchange.selfCheck();
-line(!s.exchange.demo && check.ok, 'exchange', `${s.exchange.venue} | ${check.lines.join(' | ')}${s.exchange.demo ? ' -> set BINANCE_TESTNET_API_KEY/SECRET for real testnet orders' : ''}`);
+line(!s.exchange.demo && check.ok, 'exchange', `${s.exchange.venue} | ${check.lines.join(' | ')}${s.exchange.demo ? ' -> npm run bybit:login (Bybit testnet AI sub-account) or set BINANCE_TESTNET_API_KEY/SECRET for real testnet orders' : ''}`);
 line(s.sttName() !== 'none', 'speech-to-text', s.sttName() !== 'none' ? s.sttName() : config.stt.whisper ? 'local Whisper unavailable: npm install --include=optional, or set DEEPGRAM_API_KEY' : 'off: set WHISPER=1 (local, free) or DEEPGRAM_API_KEY');
 if (s.bot) {
   const me = await s.bot.me().catch((e) => ({ error: (e as Error).message }) as { error: string });

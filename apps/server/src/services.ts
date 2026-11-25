@@ -4,6 +4,7 @@ import { ASSETS, ChunkedStt, DeepgramStt, type SttEngine, type Transcriber, type
 import type { Config } from './config.js';
 import { loadRecaps, Nudges } from './delivery.js';
 import { BinanceFutures, TESTNET_CANDIDATES } from './exchange/binance.js';
+import { BybitTestnet } from './exchange/bybit.js';
 import { DemoExchange } from './exchange/demo.js';
 import type { Exchange } from './exchange/types.js';
 import { FactChecker, loadUnlocks } from './facts.js';
@@ -106,25 +107,40 @@ export async function buildServices(config: Config, rootDir: string, log: (m: st
     };
   }
 
-  const ready = (async () => {
-    const jobs: Promise<unknown>[] = [market.warm()];
-    if (!config.forceMock && config.binance.key && config.binance.secret) {
-      const opts = { apiKey: config.binance.key, apiSecret: config.binance.secret, maxNotionalUsd: config.binance.maxNotionalUsd, leverage: config.binance.leverage };
-      jobs.push(
-        (async () => {
-          const base = config.binance.testnetBase ?? (await BinanceFutures.detectBase(opts));
-          if (!base) {
-            log('exchange: Binance keys were rejected by both the futures testnet and demo trading - using the demo book');
-            return;
-          }
-          const real = new BinanceFutures({ ...opts, accountBase: base });
-          const check = await real.selfCheck();
-          log(`exchange: ${real.venue} (${base}) | ${check.lines.join(' | ')}`);
-          if (check.ok) exchange = real;
-          else log('exchange: self-check failed - using the demo book');
-        })().catch((e) => log(`exchange: ${(e as Error).message}`)),
-      );
+  /** Testnet venues in a fixed order - Bybit AI sub-account, then Binance - else the labelled demo book. */
+  const pickExchange = async () => {
+    if (config.forceMock) return;
+    if (config.bybit.key && config.bybit.secret) {
+      try {
+        const real = new BybitTestnet({ apiKey: config.bybit.key, apiSecret: config.bybit.secret, base: config.bybit.base, maxNotionalUsd: config.binance.maxNotionalUsd, leverage: config.binance.leverage });
+        const check = await real.selfCheck();
+        log(`exchange: ${real.venue}${config.bybit.subUid ? ` (AI sub-account ${config.bybit.subUid})` : ''} | ${check.lines.join(' | ')}`);
+        if (check.ok) {
+          exchange = real;
+          return;
+        }
+        log('exchange: Bybit self-check failed - trying the next venue');
+      } catch (e) {
+        log(`exchange: Bybit: ${(e as Error).message}`);
+      }
     }
+    if (config.binance.key && config.binance.secret) {
+      const opts = { apiKey: config.binance.key, apiSecret: config.binance.secret, maxNotionalUsd: config.binance.maxNotionalUsd, leverage: config.binance.leverage };
+      const base = config.binance.testnetBase ?? (await BinanceFutures.detectBase(opts));
+      if (!base) {
+        log('exchange: Binance keys were rejected by both the futures testnet and demo trading - using the demo book');
+        return;
+      }
+      const real = new BinanceFutures({ ...opts, accountBase: base });
+      const check = await real.selfCheck();
+      log(`exchange: ${real.venue} (${base}) | ${check.lines.join(' | ')}`);
+      if (check.ok) exchange = real;
+      else log('exchange: self-check failed - using the demo book');
+    }
+  };
+
+  const ready = (async () => {
+    const jobs: Promise<unknown>[] = [market.warm(), pickExchange().catch((e) => log(`exchange: ${(e as Error).message}`))];
     if (tgUser) jobs.push(tgUser.start().catch((e) => log(`telegram account: ${(e as Error).message}`)));
     if (whisper) jobs.push(whisper);
     await Promise.all(jobs);
