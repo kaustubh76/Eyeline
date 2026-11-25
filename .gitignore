@@ -9,3 +9,5 @@ data/unlocks.json
 data/agenda.json
 *.log
 .DS_Store
+.vercel/
+.env*.local
