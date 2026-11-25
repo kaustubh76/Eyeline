@@ -1,0 +1,786 @@
+import {
+  ConversationPipeline,
+  CueEngine,
+  fmtPrice,
+  G2_METRICS,
+  layoutCard,
+  LENS,
+  lensSafe,
+  statusCard,
+  type ActContext,
+  type Card,
+  type Gesture,
+  type Intent,
+  type LensFrame,
+  type MenuItemId,
+  type MicMode,
+  type Position,
+  type ScriptedStt,
+  type SpeakerRole,
+  type SttEngine,
+  type ToGlasses,
+  type TranscriptSegment,
+  type ViewName,
+} from '@eyeline/conversation-kit';
+import { bookCard, buildBrief, resolveCounterpart } from './brief.js';
+import { deliverRecap } from './delivery.js';
+import type { Exchange, Fill } from './exchange/types.js';
+import type { FactChecker } from './facts.js';
+import { withTimeout } from './http.js';
+import type { Meeting } from './integrations/agenda.js';
+import { messageCard, relevance, smartReplies, withDictation, type InboxContext } from './integrations/telegram-inbox.js';
+import type { InboxMessage } from './integrations/telegram-user.js';
+import { buildRecap, recapLens, type Counterpart, type Recap } from './recap.js';
+import type { Services } from './services.js';
+
+export interface StartOptions {
+  scripted?: ScriptedStt;
+  meeting?: Meeting;
+  clock?: 'wall' | 'manual';
+  /** Café demo: demo book + demo unlock list. */
+  demo?: boolean;
+  /** Use the configured exchange even in the demo (real testnet orders on camera). */
+  liveExchange?: boolean;
+}
+
+interface Session {
+  startedAt: Date;
+  meeting: Meeting | null;
+  counterpart?: Counterpart;
+  counterpartTgId?: string;
+  exchange: Exchange;
+  facts: FactChecker;
+  fills: Fill[];
+  actions: number;
+  notional: number;
+  lastExecAt: number;
+  bookmarks: string[];
+  lastFinal: string;
+  demo: boolean;
+}
+
+interface Dictation {
+  key: string;
+  stt: SttEngine | null;
+  audioMs: number;
+  done: Promise<string | null> | null;
+}
+
+const VIEWS: ViewName[] = ['book', 'inbox', 'brief'];
+const UNDO_MS = 1200;
+const first = (n: string) => n.split(/[\s@]/)[0] ?? n;
+
+/** Fill a few lens lines with a message, word by word, by rendered width. */
+export function wrapLines(text: string, maxLines: number, maxPx: number = LENS.maxPx): string[] {
+  const words = lensSafe(text).split(' ');
+  const lines: string[] = [];
+  let cur = '';
+  for (const w of words) {
+    const next = cur ? `${cur} ${w}` : w;
+    if (G2_METRICS.width(next) <= maxPx) cur = next;
+    else {
+      lines.push(cur);
+      cur = w;
+      if (lines.length === maxLines) break;
+    }
+  }
+  if (lines.length < maxLines && cur) lines.push(cur);
+  const used = lines.join(' ').length;
+  if (used < lensSafe(text).length && lines.length) lines[lines.length - 1] = G2_METRICS.truncate(`${lines[lines.length - 1]} ...`, maxPx);
+  return lines.slice(0, maxLines);
+}
+
+export function clientOrderId(cardId: string): string {
+  return `eyl-${cardId}`.replace(/[^A-Za-z0-9_.:/-]/g, '').slice(0, 36);
+}
+
+/**
+ * One wearer's link to EYELINE: the lens, the session, the decisions.
+ * Survives socket reconnects (the Registry re-attaches it), so a Wi-Fi blip
+ * never costs a conversation.
+ */
+export class Wearer {
+  private sink: ((m: ToGlasses) => void) | null = null;
+  private pipeline: ConversationPipeline | null = null;
+  private readonly idle: CueEngine;
+  private readonly bootAt = Date.now();
+  private sess: Session | null = null;
+  private wrapping = false;
+  private mic: MicMode = 'off';
+  private note: string | undefined;
+  private pendingExec: { cancel: (why: string) => void } | null = null;
+  private dictation: Dictation | null = null;
+  private frame: LensFrame | null = null;
+  private status = '';
+  private toastUntil = 0;
+  private timers: ReturnType<typeof setInterval>[] = [];
+  private viewTimer: ReturnType<typeof setInterval> | null = null;
+  private serialChain: Promise<unknown> = Promise.resolve();
+  private positionsCache: { at: number; list: Position[] } | null = null;
+  private greeted = false;
+  lastRecap: Recap | null = null;
+
+  constructor(
+    readonly deviceId: string,
+    private readonly s: Services,
+  ) {
+    this.idle = new CueEngine({ providers: {}, now: () => Date.now() - this.bootAt });
+    this.idle.onCard((c) => this.render(c, this.idle));
+    this.timers.push(setInterval(() => this.engine.pump(), 250));
+    this.timers.push(setInterval(() => this.refreshStatus(), 15_000));
+  }
+
+  /* ------------------------------ plumbing ------------------------------ */
+
+  get engine(): CueEngine {
+    return this.pipeline?.engine ?? this.idle;
+  }
+
+  get live(): boolean {
+    return this.pipeline !== null;
+  }
+
+  get inDemo(): boolean {
+    return Boolean(this.sess?.demo);
+  }
+
+  private get exchange(): Exchange {
+    return this.sess?.exchange ?? this.s.exchange;
+  }
+
+  private out(m: ToGlasses): void {
+    this.sink?.(m);
+  }
+
+  private log(m: string): void {
+    this.s.log(`[${this.deviceId.slice(0, 6)}] ${m}`);
+  }
+
+  /** Serialize start/stop/demo so a double tap can never start two sessions. */
+  private serial<T>(fn: () => Promise<T>): Promise<T> {
+    const p = this.serialChain.then(fn, fn);
+    this.serialChain = p.catch(() => undefined);
+    return p;
+  }
+
+  attach(sink: (m: ToGlasses) => void): void {
+    this.sink = sink;
+    this.sendState();
+    this.refreshStatus(true);
+    this.out({ t: 'frame', frame: this.frame });
+    if (!this.greeted) {
+      this.greeted = true;
+      void this.showBrief();
+    }
+  }
+
+  detach(): void {
+    this.sink = null;
+  }
+
+  private render(card: Card | null, from: CueEngine): void {
+    if (from !== this.engine) return;
+    this.frame = card ? layoutCard(card, from.nowMs) : null;
+    this.out({ t: 'frame', frame: this.frame });
+  }
+
+  private sendState(): void {
+    this.out({
+      t: 'state',
+      session: this.wrapping ? 'wrapping' : this.live ? 'live' : 'idle',
+      mic: this.mic,
+      stt: this.s.sttName(),
+      exchange: this.exchange.venue,
+      note: this.note,
+      demo: this.inDemo,
+    });
+  }
+
+  private statusText(): string {
+    if (this.wrapping) return 'EYELINE | wrapping up';
+    const held = this.s.inbox.heldCount;
+    if (this.live && this.sess) {
+      const m = Math.floor((Date.now() - this.sess.startedAt.getTime()) / 60_000);
+      return `● LIVE ${m}m${this.engine.muted ? ' | muted' : ''}${held ? ` | TG +${held}` : ''}${this.sess.demo ? ' | demo' : ''}`;
+    }
+    return `EYELINE | ready${this.exchange.demo ? ' | demo book' : ''}`;
+  }
+
+  refreshStatus(force = false): void {
+    if (!force && Date.now() < this.toastUntil) return;
+    const text = this.statusText();
+    if (force || text !== this.status) {
+      this.status = text;
+      this.out({ t: 'status', text });
+    }
+  }
+
+  /** A short line on the status row: visible feedback for every gesture. */
+  toast(text: string, ms = 2500): void {
+    this.toastUntil = Date.now() + ms;
+    this.out({ t: 'status', text });
+    setTimeout(() => this.refreshStatus(true), ms + 50).unref?.();
+  }
+
+  private async positions(): Promise<Position[]> {
+    if (this.positionsCache && Date.now() - this.positionsCache.at < 10_000) return this.positionsCache.list;
+    const list = await this.exchange.getPositions().catch(() => []);
+    this.positionsCache = { at: Date.now(), list };
+    return list;
+  }
+
+  /* ------------------------------ session ------------------------------ */
+
+  start(o: StartOptions = {}): Promise<boolean> {
+    return this.serial(async () => {
+      if (this.pipeline) return true;
+      const meeting = o.meeting ?? (await this.s.agenda.nextMeeting().catch(() => null));
+      const counterpart = await resolveCounterpart(meeting, { notes: this.s.notes, telegram: this.s.tgUser });
+      const stt = o.scripted ?? (await this.s.makeStt(counterpart ? [counterpart.name] : []));
+      if (!stt) {
+        this.note = 'No speech-to-text: set DEEPGRAM_API_KEY, or install optional dependencies for local Whisper.';
+        this.sendState();
+        this.toast('no speech-to-text configured', 4000);
+        return false;
+      }
+      const demo = Boolean(o.demo);
+      const exchange = demo && !o.liveExchange ? this.s.demoExchange : this.s.exchange;
+      const facts = demo ? this.s.demoFacts : this.s.facts;
+      const cfg = this.s.config.binance;
+      const pipeline = new ConversationPipeline({
+        stt,
+        clock: o.clock ?? 'wall',
+        providers: { market: this.s.market, positions: exchange, facts, notes: this.s.notes },
+        canExecute: true,
+        notionals: [50, 100, 250, 500].filter((n) => n <= cfg.maxNotionalUsd),
+        defaultNotional: cfg.defaultNotionalUsd,
+        venueLabel: exchange.label,
+        onTranscript: (seg) => this.onTranscript(seg),
+        onDictation: (seg) => this.applyDictation(this.dictation?.key, seg.text),
+      });
+      pipeline.engine.onCard((c) => this.render(c, pipeline.engine));
+      try {
+        await pipeline.start();
+      } catch (e) {
+        this.note = `Speech-to-text failed to start: ${(e as Error).message}`;
+        this.sendState();
+        this.toast('speech-to-text failed', 4000);
+        return false;
+      }
+      this.pipeline = pipeline;
+      this.sess = {
+        startedAt: new Date(),
+        meeting,
+        counterpart,
+        exchange,
+        facts,
+        fills: [],
+        actions: 0,
+        notional: 0,
+        lastExecAt: 0,
+        bookmarks: [],
+        lastFinal: '',
+        demo,
+      };
+      if (counterpart?.telegram && this.s.tgUser?.ready) {
+        const peer = await this.s.tgUser.resolvePeer(counterpart.telegram);
+        if (peer) {
+          this.sess.counterpartTgId = peer.id;
+          this.s.tgUser.watchPeer(peer.id);
+        }
+      }
+      this.note = undefined;
+      this.mic = o.scripted ? 'off' : 'conversation';
+      this.sendState();
+      this.refreshStatus(true);
+      pipeline.engine.push(
+        statusCard('LISTENING', [counterpart ? `with ${first(counterpart.name)} | ${exchange.label}` : `cues appear as you talk | ${exchange.label}`, 'hold: bookmark | 2x: exit'], pipeline.engine.nowMs, 10),
+      );
+      this.log(`session started${demo ? ' (demo)' : ''} | ${exchange.venue}`);
+      return true;
+    });
+  }
+
+  private onTranscript(seg: TranscriptSegment): void {
+    if (seg.isFinal && this.sess) this.sess.lastFinal = seg.text;
+    this.out({ t: 'transcript', speaker: seg.speaker, text: seg.text, final: seg.isFinal });
+  }
+
+  pushAudio(pcm: Uint8Array, role: SpeakerRole): void {
+    if (this.pipeline) {
+      this.pipeline.push(pcm, role);
+      return;
+    }
+    const d = this.dictation;
+    if (d?.stt) {
+      d.stt.push({ pcm, role, tMs: d.audioMs });
+      d.audioMs += (pcm.byteLength / 32_000) * 1000;
+    }
+  }
+
+  /** Scripted replay helpers. */
+  advance(ms: number): void {
+    this.pipeline?.advance(ms);
+    this.engine.pump();
+  }
+
+  async drain(): Promise<void> {
+    await this.pipeline?.drain();
+  }
+
+  /** Resolve once the card on the lens changes (acted on, dismissed, expired) or after `ms`. */
+  async waitForCardChange(ms: number): Promise<boolean> {
+    const id = this.engine.current?.id;
+    const until = Date.now() + ms;
+    while (Date.now() < until) {
+      if (this.engine.current?.id !== id) return true;
+      await new Promise((r) => setTimeout(r, 100));
+    }
+    return false;
+  }
+
+  /** End the session: build the recap, deliver it, offer the follow-up. */
+  stop(reason = 'ended'): Promise<Recap | null> {
+    return this.serial(async () => {
+      const p = this.pipeline;
+      const sess = this.sess;
+      if (!p || !sess) return null;
+      this.pendingExec?.cancel('session ended');
+      this.wrapping = true;
+      this.mic = 'off';
+      this.sendState();
+      this.refreshStatus(true);
+      await p.stop().catch(() => undefined);
+      this.pipeline = null;
+      const ledger = p.engine.ledger;
+      const symbols = [...new Set(ledger.mentions.map((m) => m.symbol))];
+      const quotesNow = new Map(await Promise.all(symbols.map(async (sym) => [sym, await this.s.market.getQuote(sym).catch(() => null)] as const)));
+      const durationMs = sess.demo ? Math.max(p.nowMs, Date.now() - sess.startedAt.getTime()) : Date.now() - sess.startedAt.getTime();
+      const recap = buildRecap({
+        ledger,
+        durationMs,
+        startedAt: sess.startedAt,
+        meetingTitle: sess.meeting?.title,
+        counterpart: sess.counterpart,
+        fills: sess.fills,
+        quotesNow,
+        venue: sess.exchange.venue,
+        bookmarks: sess.bookmarks,
+        storeTranscript: this.s.config.storeTranscript,
+      });
+      const canSend = Boolean(this.s.tgUser?.ready && recap.counterpart?.telegram);
+      const sentTo = await deliverRecap(recap, {
+        store: this.s.store,
+        bot: this.s.bot,
+        notion: this.s.notion,
+        google: this.s.google,
+        canSendFollowup: canSend,
+        log: (m) => this.log(m),
+      });
+      this.s.recaps.push(recap);
+      this.lastRecap = recap;
+      this.s.nudges.schedule(recap, this.s.config.followupDelayMs);
+      this.s.tgUser?.unwatchExtras();
+      this.s.inbox.clearHeld();
+      this.sess = null;
+      this.wrapping = false;
+      this.sendState();
+      this.refreshStatus(true);
+      const lens = recapLens(recap, sentTo.filter((x) => x !== 'saved'));
+      const now = this.idle.nowMs;
+      const card: Card = {
+        ...statusCard(lens.title, lens.lines, now, 70, 'attention'),
+        kind: 'recap',
+        sticky: true,
+        expiresAtMs: now + 90_000,
+        actions: [
+          ...(canSend ? [{ gesture: 'click' as Gesture, label: `follow-up ${first(recap.counterpart!.name)}`, intent: { type: 'custom' as const, name: 'review_followup', payload: { recapId: recap.id } } }] : []),
+          { gesture: 'double_click', label: 'close', intent: { type: 'dismiss' } },
+        ],
+      };
+      this.idle.push(card);
+      this.log(`session ${reason} -> ${sentTo.join(', ') || 'nowhere'}`);
+      return recap;
+    });
+  }
+
+  /* ------------------------------ input ------------------------------ */
+
+  async input(g: Gesture | 'long_press_release', ctx: ActContext = {}): Promise<void> {
+    if (g === 'long_press_release') return this.endDictation();
+    if (g === 'double_click' && this.pendingExec) {
+      this.pendingExec.cancel('cancelled');
+      return;
+    }
+    const cur = this.engine.current;
+    switch (g) {
+      case 'click': {
+        if (!cur) {
+          if (this.live) this.ping();
+          else await this.showBrief();
+          return;
+        }
+        const r = this.engine.act('click', ctx);
+        if (!r.ok) return this.refused(r.reason);
+        await this.handle(r.intent, r.card);
+        return;
+      }
+      case 'double_click': {
+        if (!cur) return; // at the root the glasses show the system exit dialog themselves
+        const r = this.engine.act('double_click', ctx);
+        if (!r.ok) {
+          if (r.reason === 'no_action') this.engine.dismiss();
+          else this.refused(r.reason);
+        }
+        return;
+      }
+      case 'up':
+      case 'down': {
+        const dir = g === 'down' ? 1 : -1;
+        if (cur?.variants && cur.variants.length > 1) {
+          this.engine.adjust(dir);
+          return;
+        }
+        await this.cycleView(dir);
+        return;
+      }
+      case 'long_press': {
+        if (cur?.kind === 'message') return this.beginDictation(cur);
+        if (this.live) this.bookmark();
+        else this.toast('hold to bookmark during a conversation');
+        return;
+      }
+    }
+  }
+
+  private refused(reason: string): void {
+    if (reason === 'stale_card') this.toast('card changed - look, then tap again');
+    else if (reason === 'too_fast') this.toast('tap again to confirm');
+    else if (reason === 'expired') this.toast('expired - nothing was sent');
+  }
+
+  private ping(): void {
+    const m = this.sess ? Math.floor((Date.now() - this.sess.startedAt.getTime()) / 60_000) : 0;
+    const cues = this.pipeline?.engine.ledger.mentions.length ?? 0;
+    this.toast(`● LIVE ${m}m | ${cues} mention${cues === 1 ? '' : 's'} | hold: bookmark`);
+  }
+
+  private bookmark(): void {
+    const quote = this.sess?.lastFinal ?? '';
+    this.sess?.bookmarks.push(quote ? `"${quote}"` : 'bookmark');
+    this.engine.ledger.notes.push({ tMs: this.engine.nowMs, speaker: 'self', item: { text: `Bookmarked: "${quote}"` } });
+    this.engine.push(statusCard('BOOKMARKED', [quote ? `"${quote.slice(0, 60)}"` : 'this moment', 'in your recap'], this.engine.nowMs, 40));
+  }
+
+  async menu(item: MenuItemId): Promise<void> {
+    switch (item) {
+      case 'toggle':
+        await (this.live ? this.stop() : this.start());
+        return;
+      case 'mute':
+        this.engine.mute(10 * 60_000);
+        this.toast('cues muted for 10 min');
+        return;
+      case 'demo':
+        this.toast('starting the cafe demo');
+        await this.runDemoHook?.();
+        return;
+      default:
+        await this.showView(item);
+    }
+  }
+
+  /** Set by the server so the menu can start the café demo for this wearer. */
+  runDemoHook: (() => Promise<void>) | null = null;
+  /** While the café demo waits on its brief, "tap: start" continues the demo. */
+  demoGate: (() => void) | null = null;
+
+  lifecycle(event: 'menu_open' | 'menu_close' | 'exit_prompt' | 'exit' | 'foreground'): void {
+    if (event === 'menu_open') this.pendingExec?.cancel('menu opened');
+    if (event === 'exit' && this.live) void this.stop('closed on the glasses');
+    if (event === 'foreground') this.out({ t: 'frame', frame: this.frame });
+  }
+
+  /* ------------------------------ actions ------------------------------ */
+
+  private undoWindow(ms: number): Promise<{ go: true } | { go: false; why: string }> {
+    return new Promise((resolve) => {
+      const t = setTimeout(() => {
+        this.pendingExec = null;
+        resolve({ go: true });
+      }, ms);
+      this.pendingExec = {
+        cancel: (why) => {
+          clearTimeout(t);
+          this.pendingExec = null;
+          resolve({ go: false, why });
+        },
+      };
+    });
+  }
+
+  private result(title: string, lines: string[], tone: 'attention' | 'ambient' = 'attention'): void {
+    this.engine.push({ ...statusCard(title, lines, this.engine.nowMs, 96, tone), kind: 'result' });
+  }
+
+  private async handle(intent: Intent, card: Card): Promise<void> {
+    switch (intent.type) {
+      case 'reduce':
+      case 'open':
+        return this.trade(intent, card);
+      case 'note':
+        this.toast('saved to your recap');
+        return;
+      case 'dismiss':
+        return;
+      case 'custom': {
+        const p = intent.payload ?? {};
+        if (intent.name === 'start') {
+          if (this.demoGate) {
+            const go = this.demoGate;
+            this.demoGate = null;
+            go();
+            return;
+          }
+          await this.start();
+          return;
+        }
+        if (intent.name === 'send_reply') return this.sendReply(String(p['key']), String(p['text']));
+        if (intent.name === 'review_followup') return this.reviewFollowup(String(p['recapId']));
+        if (intent.name === 'send_followup') {
+          await this.sendFollowup(String(p['recapId']));
+          return;
+        }
+        return;
+      }
+    }
+  }
+
+  private async trade(intent: Extract<Intent, { type: 'reduce' | 'open' }>, card: Card): Promise<void> {
+    const cfg = this.s.config.binance;
+    const sess = this.sess;
+    const ex = this.exchange;
+    const notional = intent.type === 'open' ? Math.min(intent.notionalUsd ?? cfg.defaultNotionalUsd, cfg.maxNotionalUsd) : 0;
+    if (sess) {
+      if (sess.actions >= cfg.maxActionsPerSession) return this.result('LIMIT REACHED', [`${cfg.maxActionsPerSession} actions per conversation`, 'nothing was sent']);
+      if (sess.lastExecAt > 0 && this.engine.nowMs - sess.lastExecAt < cfg.cooldownMs) return this.result('TOO SOON', ['one action every few seconds', 'nothing was sent']);
+      if (sess.notional + notional > cfg.maxSessionNotionalUsd) return this.result('LIMIT REACHED', [`$${cfg.maxSessionNotionalUsd} of opens per conversation`, 'nothing was sent']);
+    }
+    const what =
+      intent.type === 'reduce'
+        ? `${intent.fraction >= 0.999 ? 'CLOSE' : `TRIM ${Math.round(intent.fraction * 100)}%`} ${intent.symbol}`
+        : `${intent.side.toUpperCase()} ${intent.symbol} $${notional}`;
+    this.engine.push({
+      ...statusCard(`SENDING ${what}`, [intent.type === 'reduce' ? `reduce-only | ${ex.label}` : `market | ${ex.label}${intent.stop ? ` | stop ${fmtPrice(intent.stop)}` : ''}`, '2x now to cancel'], this.engine.nowMs, 97, 'attention'),
+      kind: 'result',
+    });
+    const gate = await this.undoWindow(UNDO_MS);
+    if (!gate.go) return this.result('CANCELLED', [gate.why, 'nothing was sent']);
+    const o = { clientOrderId: clientOrderId(card.id) };
+    const fill = intent.type === 'reduce' ? await ex.reduce(intent.symbol, intent.fraction, o) : await ex.open(intent.symbol, intent.side, notional, intent.stop, o);
+    this.positionsCache = null;
+    if (sess) {
+      sess.fills.push(fill);
+      sess.lastExecAt = this.engine.nowMs;
+      if (fill.ok) {
+        sess.actions++;
+        sess.notional += fill.notionalUsd ?? notional;
+      }
+    }
+    this.log(`${what}: ${fill.ok ? `filled ${fill.qty} @ ${fill.avgPrice} (${fill.orderId})` : `failed: ${fill.error}`}${fill.stop ? ` | stop ${fill.stop.placed ? 'set' : `NOT SET (${fill.stop.error})`}` : ''}`);
+    if (!fill.ok) return this.result(`NOT SENT: ${fill.symbol}`, [fill.error ?? 'order rejected', 'nothing was changed']);
+    const left = sess ? cfg.maxActionsPerSession - sess.actions : undefined;
+    const lines = [`${ex.label}${fill.orderId ? ` | order ${fill.orderId}` : ''}`];
+    if (fill.stop) lines.push(fill.stop.placed ? `stop ${fmtPrice(fill.stop.requested)} set` : `STOP NOT SET: ${fill.stop.error ?? 'rejected'}`);
+    if (left !== undefined) lines.push(`${left} action${left === 1 ? '' : 's'} left`);
+    this.result(`DONE: ${fill.side === 'SELL' ? 'SOLD' : 'BOUGHT'} ${fill.qty} ${fill.symbol}${fill.avgPrice ? ` @ ${fmtPrice(fill.avgPrice)}` : ''}`, lines);
+  }
+
+  private async sendReply(key: string, text: string): Promise<void> {
+    const m = this.s.inbox.get(key);
+    const tg = this.s.tgUser;
+    if (!m || !tg?.ready) return this.result('NOT SENT', [tg?.ready ? 'message no longer available' : 'Telegram account not connected']);
+    this.engine.push({ ...statusCard(`SENDING to ${first(m.sender)}`, [`"${text}"`, '2x now to cancel'], this.engine.nowMs, 97, 'attention'), kind: 'result' });
+    const gate = await this.undoWindow(UNDO_MS);
+    if (!gate.go) return this.result('CANCELLED', [gate.why, 'nothing was sent']);
+    const r = await tg.send(m.chatId, text, m.msgId);
+    this.log(`telegram reply to ${m.sender}: ${r.ok ? 'sent' : r.error}`);
+    if (r.ok) this.result(`SENT to ${first(m.sender)}`, [`"${text}"`, m.isPrivate ? 'as you, in your DM' : `as you, in ${m.chatTitle}`]);
+    else this.result('NOT SENT', [r.error ?? 'Telegram refused', 'nothing was sent']);
+  }
+
+  /** Show exactly what will be sent, and to whom, before the tap that sends it. */
+  private async reviewFollowup(recapId: string): Promise<void> {
+    const recap = this.s.recaps.find((r) => r.id === recapId);
+    const tg = this.s.tgUser;
+    if (!recap?.counterpart?.telegram || !tg?.ready) return this.result('NO FOLLOW-UP', ['no Telegram contact for this meeting']);
+    const peer = await tg.resolvePeer(recap.counterpart.telegram);
+    if (!peer) return this.result('NO FOLLOW-UP', [`could not find ${recap.counterpart.telegram}`]);
+    const now = this.engine.nowMs;
+    this.engine.push({
+      ...statusCard(`SEND TO ${peer.username ? `@${peer.username}` : peer.name}?`, wrapLines(recap.followupMessage, 3), now, 80, 'decision'),
+      kind: 'message',
+      sticky: true,
+      expiresAtMs: now + 45_000,
+      actions: [
+        { gesture: 'click', label: 'send', intent: { type: 'custom', name: 'send_followup', payload: { recapId, executes: true } } },
+        { gesture: 'double_click', label: 'not now', intent: { type: 'dismiss' } },
+      ],
+    });
+  }
+
+  async sendFollowup(recapId: string): Promise<string> {
+    const recap = this.s.recaps.find((r) => r.id === recapId);
+    const tg = this.s.tgUser;
+    if (!recap?.counterpart?.telegram || !tg?.ready) {
+      this.result('NOT SENT', ['no Telegram contact or account']);
+      return 'Not sent: no Telegram contact or account';
+    }
+    const peer = await tg.resolvePeer(recap.counterpart.telegram);
+    if (!peer) {
+      this.result('NOT SENT', [`could not find ${recap.counterpart.telegram}`]);
+      return `Not sent: could not find ${recap.counterpart.telegram}`;
+    }
+    this.engine.push({ ...statusCard(`SENDING to ${first(peer.name)}`, wrapLines(recap.followupMessage, 1).concat('2x now to cancel'), this.engine.nowMs, 97, 'attention'), kind: 'result' });
+    const gate = await this.undoWindow(UNDO_MS);
+    if (!gate.go) {
+      this.result('CANCELLED', [gate.why, 'nothing was sent']);
+      return 'Cancelled';
+    }
+    const r = await tg.send(peer.id, recap.followupMessage);
+    this.log(`follow-up to ${peer.name}: ${r.ok ? 'sent' : r.error}`);
+    if (r.ok) {
+      this.result(`SENT to ${first(peer.name)}`, ['your follow-up, as you', 'recap saved']);
+      return `Sent to ${peer.name}`;
+    }
+    this.result('NOT SENT', [r.error ?? 'Telegram refused']);
+    return `Not sent: ${r.error ?? 'Telegram refused'}`;
+  }
+
+  /* ------------------------------ dictation ------------------------------ */
+
+  private async beginDictation(card: Card): Promise<void> {
+    const hold = card.actions.find((a) => a.gesture === 'long_press')?.intent;
+    const key = hold?.type === 'custom' ? String(hold.payload?.['key'] ?? '') : '';
+    if (!key) return;
+    if (this.pipeline) {
+      this.pipeline.beginHold();
+      this.dictation = { key, stt: null, audioMs: 0, done: null };
+      this.toast('● speak your reply, release to finish', 15_000);
+      return;
+    }
+    const stt = await this.s.makeStt();
+    if (!stt) return this.toast('no speech-to-text configured');
+    let resolve!: (t: string | null) => void;
+    const done = new Promise<string | null>((r) => (resolve = r));
+    stt.onSegment((seg) => seg.isFinal && resolve(seg.text));
+    await stt.start();
+    this.dictation = { key, stt, audioMs: 0, done };
+    this.mic = 'dictation';
+    this.sendState();
+    this.toast('● speak your reply, release to finish', 15_000);
+  }
+
+  private async endDictation(): Promise<void> {
+    const d = this.dictation;
+    if (!d) return;
+    if (!d.stt) {
+      this.pipeline?.endHold();
+      setTimeout(() => {
+        if (this.dictation === d) {
+          this.dictation = null;
+          this.toast("didn't catch that");
+        }
+      }, 7000).unref?.();
+      return;
+    }
+    this.mic = 'off';
+    this.sendState();
+    d.stt.flush?.();
+    const text = await withTimeout(d.done!, 7000, 'dictation').catch(() => null);
+    await d.stt.stop().catch(() => undefined);
+    this.applyDictation(d.key, text);
+  }
+
+  private applyDictation(key: string | undefined, text: string | null): void {
+    this.dictation = null;
+    this.refreshStatus(true);
+    if (!key || !text) return this.toast("didn't catch that");
+    const cur = this.engine.current;
+    if (cur?.kind === 'message' && cur.entityKey === `tg:${key}`) {
+      this.engine.push(withDictation(cur, key, text));
+      return;
+    }
+    const m = this.s.inbox.get(key);
+    if (m) this.engine.push(messageCard(m, [text], 60, this.engine.nowMs));
+  }
+
+  /* ------------------------------ Telegram + views ------------------------------ */
+
+  async onTelegram(m: InboxMessage): Promise<void> {
+    const held = new Set((await this.positions()).map((p) => p.symbol));
+    const end = this.sess?.meeting?.end?.getTime();
+    const ctx: InboxContext = {
+      live: this.live,
+      counterpartIds: new Set(this.sess?.counterpartTgId ? [this.sess.counterpartTgId] : []),
+      held,
+      minutesLeft: end ? (end - Date.now()) / 60_000 : undefined,
+    };
+    const rel = relevance(m, ctx);
+    this.s.inbox.add(m, rel.show);
+    if (rel.show) this.engine.offer(messageCard(m, smartReplies(m, ctx), rel.priority, this.engine.nowMs));
+    this.refreshStatus();
+  }
+
+  async showBrief(override?: Meeting): Promise<void> {
+    const { card } = await buildBrief(
+      { agenda: this.s.agenda, notes: this.s.notes, positions: this.exchange, recaps: () => this.s.recaps, telegram: this.s.tgUser },
+      this.engine.nowMs,
+      override,
+    );
+    if (this.live) card.actions = card.actions.filter((a) => a.gesture !== 'click');
+    this.engine.push(card);
+  }
+
+  private async cycleView(dir: 1 | -1): Promise<void> {
+    const key = this.engine.current?.entityKey ?? '';
+    const at = key === 'view:book' ? 0 : key.startsWith('tg:') || key === 'view:inbox' ? 1 : key === 'brief' ? 2 : dir > 0 ? -1 : VIEWS.length;
+    await this.showView(VIEWS[(at + dir + VIEWS.length) % VIEWS.length]!);
+  }
+
+  async showView(name: ViewName): Promise<void> {
+    if (this.viewTimer) clearInterval(this.viewTimer);
+    this.viewTimer = null;
+    if (name === 'brief') return this.showBrief();
+    if (name === 'inbox') {
+      const m = this.s.inbox.latest();
+      if (m) this.engine.push({ ...messageCard(m, smartReplies(m, { live: this.live, counterpartIds: new Set(), held: new Set() }), 60, this.engine.nowMs), entityKey: `tg:${m.key}` });
+      else this.engine.push({ ...statusCard('TELEGRAM', [this.s.tgUser?.ready ? 'nothing new from your chats' : 'account not connected', 'swipe: next view'], this.engine.nowMs, 50), entityKey: 'view:inbox' });
+      return;
+    }
+    const draw = async () => {
+      this.positionsCache = null;
+      const card = bookCard(await this.positions(), this.exchange.label, this.engine.nowMs);
+      const cur = this.engine.current;
+      if (cur && cur.entityKey !== 'view:book' && this.viewTimer) return;
+      this.engine.push(cur?.entityKey === 'view:book' ? { ...card, id: cur.id, rev: cur.rev + 1 } : card);
+    };
+    await draw();
+    let ticks = 0;
+    this.viewTimer = setInterval(() => {
+      if (++ticks > 5 || this.engine.current?.entityKey !== 'view:book') {
+        if (this.viewTimer) clearInterval(this.viewTimer);
+        this.viewTimer = null;
+        return;
+      }
+      void draw();
+    }, 3000);
+  }
+
+  dispose(): void {
+    for (const t of this.timers) clearInterval(t);
+    if (this.viewTimer) clearInterval(this.viewTimer);
+    void this.pipeline?.stop();
+    this.pipeline = null;
+  }
+}

@@ -9,56 +9,96 @@ const num = (k: string, d: number): number => {
   const n = v ? Number(v) : NaN;
   return Number.isFinite(n) ? n : d;
 };
-
-export const config = {
-  port: num('PORT', 8787),
-  /** Origins allowed by CORS (the Even Hub WebView / simulator dev server). */
-  corsOrigin: env('CORS_ORIGIN') ?? '*',
-  /** Fixed pairing code; random per boot when unset. */
-  pairCode: env('PAIR_CODE'),
-
-  stt: {
-    deepgramKey: env('DEEPGRAM_API_KEY'),
-    openaiKey: env('OPENAI_API_KEY'),
-  },
-
-  llm: {
-    openrouterKey: env('OPENROUTER_API_KEY'),
-    model: env('OPENROUTER_MODEL') ?? 'anthropic/claude-sonnet-4.5',
-  },
-
-  binance: {
-    key: env('BINANCE_TESTNET_API_KEY'),
-    secret: env('BINANCE_TESTNET_API_SECRET'),
-    /** Account endpoints are hard-wired to testnet. See exchange/binance.ts. */
-    testnetBase: 'https://testnet.binancefuture.com',
-    /** Public market data (no key) used for quotes in conversation. */
-    publicBase: env('BINANCE_PUBLIC_BASE') ?? 'https://fapi.binance.com',
-    defaultNotionalUsd: num('DEFAULT_NOTIONAL_USD', 100),
-    maxNotionalUsd: num('MAX_NOTIONAL_USD', 500),
-  },
-
-  google: {
-    clientId: env('GOOGLE_CLIENT_ID'),
-    clientSecret: env('GOOGLE_CLIENT_SECRET'),
-    refreshToken: env('GOOGLE_REFRESH_TOKEN'),
-  },
-
-  notion: {
-    token: env('NOTION_TOKEN'),
-    recapDatabaseId: env('NOTION_RECAP_DATABASE_ID'),
-    notesDatabaseId: env('NOTION_NOTES_DATABASE_ID'),
-  },
-
-  telegram: {
-    botToken: env('TELEGRAM_BOT_TOKEN'),
-    chatId: env('TELEGRAM_CHAT_ID'),
-  },
-
-  /** Delay before the "price since mention" follow-up. 24h by default. */
-  followupDelayMs: num('FOLLOWUP_DELAY_MS', 24 * 3600 * 1000),
-  /** Use the in-memory mock exchange even if keys exist. */
-  forceMock: env('EYELINE_MOCK') === '1',
+const list = (k: string): string[] =>
+  (env(k) ?? '')
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
+const flag = (k: string, d = false): boolean => {
+  const v = env(k);
+  return v === undefined ? d : v === '1' || v.toLowerCase() === 'true' || v.toLowerCase() === 'on';
 };
 
-export type Config = typeof config;
+export function loadConfig() {
+  return {
+    port: num('PORT', 8787),
+    /** Origins allowed by CORS (the Even Hub WebView / simulator dev server). */
+    corsOrigin: env('CORS_ORIGIN') ?? '*',
+    /** Fixed pairing code; random per boot when unset. Paired devices keep a token. */
+    pairCode: env('PAIR_CODE'),
+    /** Where runtime state lives (recaps, device tokens, scheduled nudges). */
+    dataDir: env('DATA_DIR'),
+    /** Public https origin (tunnel) - printed for QR codes and used when packing. */
+    publicUrl: env('EYELINE_PUBLIC_URL'),
+
+    stt: {
+      deepgramKey: env('DEEPGRAM_API_KEY'),
+      openaiKey: env('OPENAI_API_KEY'),
+      /** Local Whisper (private, free). On by default when no cloud key is set. */
+      whisper: flag('WHISPER', true),
+      whisperModel: env('WHISPER_MODEL') ?? 'onnx-community/whisper-base.en',
+    },
+
+    claude: {
+      apiKey: env('ANTHROPIC_API_KEY'),
+      model: env('CLAUDE_MODEL') ?? 'claude-opus-5-5',
+    },
+
+    market: {
+      /** Real-data sources in order; testnet is never used for facts. */
+      sources: list('MARKET_SOURCES').length ? list('MARKET_SOURCES') : ['binance-futures', 'bybit', 'hyperliquid', 'binance-spot'],
+      /** Use a built-in price snapshot only (tests, offline demos). */
+      offline: flag('MARKET_OFFLINE'),
+      timeoutMs: num('MARKET_TIMEOUT_MS', 2000),
+    },
+
+    binance: {
+      key: env('BINANCE_TESTNET_API_KEY'),
+      secret: env('BINANCE_TESTNET_API_SECRET'),
+      /** Account endpoints: testnet or demo trading only. Auto-detected when unset. */
+      testnetBase: env('BINANCE_TESTNET_BASE'),
+      defaultNotionalUsd: num('DEFAULT_NOTIONAL_USD', 100),
+      maxNotionalUsd: num('MAX_NOTIONAL_USD', 500),
+      leverage: num('OPEN_LEVERAGE', 3),
+      maxActionsPerSession: num('MAX_ACTIONS_PER_SESSION', 6),
+      maxSessionNotionalUsd: num('MAX_SESSION_NOTIONAL_USD', 1000),
+      cooldownMs: num('ACTION_COOLDOWN_MS', 3000),
+    },
+
+    google: {
+      clientId: env('GOOGLE_CLIENT_ID'),
+      clientSecret: env('GOOGLE_CLIENT_SECRET'),
+      refreshToken: env('GOOGLE_REFRESH_TOKEN'),
+    },
+
+    notion: {
+      token: env('NOTION_TOKEN'),
+      recapDatabaseId: env('NOTION_RECAP_DATABASE_ID'),
+      notesDatabaseId: env('NOTION_NOTES_DATABASE_ID'),
+    },
+
+    telegram: {
+      botToken: env('TELEGRAM_BOT_TOKEN'),
+      chatId: env('TELEGRAM_CHAT_ID'),
+      /** Your own account (MTProto). App registered as "EYELINE (Unofficial)". */
+      apiId: num('TELEGRAM_API_ID', 0),
+      apiHash: env('TELEGRAM_API_HASH'),
+      session: env('TELEGRAM_SESSION'),
+      /** Chats whose new messages may reach the lens: @usernames, titles or ids. */
+      watch: list('TELEGRAM_WATCH'),
+      /** Words that mean someone is talking to you (your name, nickname). */
+      myNames: list('TELEGRAM_MY_NAMES'),
+    },
+
+    /** Delay before the "price since you discussed it" nudge. 24 h by default. */
+    followupDelayMs: num('FOLLOWUP_DELAY_MS', 24 * 3600 * 1000),
+    /** Keep full transcripts in stored recaps (off: only the derived recap is stored). */
+    storeTranscript: flag('STORE_TRANSCRIPT'),
+    /** Use the demo book even if Binance keys exist. */
+    forceMock: flag('EYELINE_MOCK'),
+  };
+}
+
+export type Config = ReturnType<typeof loadConfig>;
+
+export const config = loadConfig();

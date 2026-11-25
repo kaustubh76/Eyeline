@@ -1,5 +1,16 @@
-import { readFileSync, existsSync } from 'node:fs';
-import { fmtPct, fmtPrice, type ClaimCheck, type Detection, type FactProvider, type MarketProvider } from '@eyeline/conversation-kit';
+import { existsSync, readFileSync } from 'node:fs';
+import {
+  fmtChange,
+  fmtPct,
+  fmtPrice,
+  windowFor,
+  type ClaimCheck,
+  type Detection,
+  type FactProvider,
+  type MarketProvider,
+} from '@eyeline/conversation-kit';
+
+export { windowFor };
 
 type Claim = Extract<Detection, { kind: 'claim' }>;
 
@@ -11,33 +22,6 @@ export interface UnlockEvent {
   size?: string;
 }
 
-const DAY = 86_400_000;
-const WEEKDAYS = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'];
-
-/** Translate a spoken time hint into a [from, to] window relative to `now`. */
-export function windowFor(when: string | undefined, now: Date): [number, number] {
-  const t = now.getTime();
-  const w = (when ?? '').toLowerCase();
-  if (!w) return [t, t + 30 * DAY];
-  if (w.includes('today') || w.includes('tonight') || w.includes('eod') || w.includes('end of day')) return [t, t + DAY];
-  if (w.includes('tomorrow')) return [t + 0.5 * DAY, t + 2 * DAY];
-  if (w.includes('next week')) return [t + 4 * DAY, t + 15 * DAY];
-  if (w.includes('this week') || w.includes('eow') || w.includes('end of week')) return [t, t + 8 * DAY];
-  if (w.includes('next month')) return [t + 25 * DAY, t + 65 * DAY];
-  if (w.includes('this month') || w.includes('end of month')) return [t, t + 31 * DAY];
-  const inN = /in (\d+) (day|week)/.exec(w);
-  if (inN) {
-    const n = Number(inN[1]) * (inN[2] === 'week' ? 7 : 1);
-    return [t + (n - 1.5) * DAY, t + (n + 1.5) * DAY];
-  }
-  const wd = WEEKDAYS.findIndex((d) => w.includes(d));
-  if (wd >= 0) {
-    const diff = (wd - now.getDay() + 7) % 7 || 7;
-    return [t + (diff - 1) * DAY, t + (diff + 1) * DAY];
-  }
-  return [t, t + 30 * DAY];
-}
-
 export function loadUnlocks(path: string): { events: UnlockEvent[]; label: string } {
   if (!existsSync(path)) return { events: [], label: 'unlock list' };
   const raw = JSON.parse(readFileSync(path, 'utf8')) as { label?: string; events: UnlockEvent[] };
@@ -46,15 +30,15 @@ export function loadUnlocks(path: string): { events: UnlockEvent[]; label: strin
 
 /**
  * Checks claims against live market data and the user's own datasets.
- * It only ever says "NO" when it has data for the thing being claimed;
- * everything else is "unverified", never "false".
+ * It says NO only when it holds *real* data for the exact thing claimed:
+ * testnet funding, the demo book and offline snapshots never produce a
+ * verdict. Everything else is "unverified", never "false".
  */
 export class FactChecker implements FactProvider {
   constructor(
     private readonly market: MarketProvider,
     private readonly unlocks: { events: UnlockEvent[]; label: string },
     private readonly now: () => Date = () => new Date(),
-    private readonly venueLabel = 'binance',
   ) {}
 
   async check(c: Claim): Promise<ClaimCheck> {
@@ -75,41 +59,38 @@ export class FactChecker implements FactProvider {
   }
 
   private async funding(c: Claim): Promise<ClaimCheck> {
-    const q = c.symbol ? await this.market.getQuote(c.symbol) : null;
-    if (q?.fundingPct === undefined) return { verdict: 'unverified', detail: 'no funding data' };
+    const q = c.symbol ? await this.market.getQuote(c.symbol).catch(() => null) : null;
+    if (q?.fundingPct === undefined || q.fundingSynthetic) return { verdict: 'unverified', detail: 'no live funding data' };
     const actual = q.fundingPct;
-    const detail = `funding is ${fmtPct(actual, 3)}`;
-    const claimedSign = c.sign ?? 1;
-    if (Math.abs(actual) < 0.0005) return { verdict: 'unverified', detail: `${detail} (flat)`, source: this.venueLabel };
+    const detail = `funding is ${fmtPct(actual, 3)}${q.fundingIntervalH ? `/${q.fundingIntervalH}h` : ''}`;
+    if (Math.abs(actual) < 0.0005) return { verdict: 'unverified', detail: `${detail} (flat)`, source: q.fundingSource };
     return {
-      verdict: Math.sign(actual) === claimedSign ? 'confirmed' : 'contradicted',
+      verdict: Math.sign(actual) === (c.sign ?? 1) ? 'confirmed' : 'contradicted',
       detail,
-      source: this.venueLabel,
+      source: q.fundingSource,
     };
   }
 
   private async change(c: Claim): Promise<ClaimCheck> {
-    const q = c.symbol ? await this.market.getQuote(c.symbol) : null;
-    if (q?.change24hPct === undefined || c.value === undefined) return { verdict: 'unverified', detail: 'no 24h data' };
+    const q = c.symbol ? await this.market.getQuote(c.symbol).catch(() => null) : null;
+    if (q?.change24hPct === undefined || q.synthetic || c.value === undefined) return { verdict: 'unverified', detail: 'no live 24h data' };
     const claimed = (c.sign ?? 1) * c.value;
     const actual = q.change24hPct;
-    const detail = `${c.symbol} is ${fmtPct(actual)} 24h`;
     const close = Math.abs(actual - claimed) <= Math.max(1.5, Math.abs(claimed) * 0.35);
-    return { verdict: close ? 'confirmed' : 'contradicted', detail, source: this.venueLabel };
+    return { verdict: close ? 'confirmed' : 'contradicted', detail: `${c.symbol} is ${fmtChange(actual)} 24h`, source: q.source };
   }
 
   private async price(c: Claim): Promise<ClaimCheck> {
-    const q = c.symbol ? await this.market.getQuote(c.symbol) : null;
-    if (!q || c.value === undefined) return { verdict: 'unverified', detail: 'no price data' };
+    const q = c.symbol ? await this.market.getQuote(c.symbol).catch(() => null) : null;
+    if (!q || q.synthetic || c.value === undefined) return { verdict: 'unverified', detail: 'no live price' };
     const off = Math.abs(q.price - c.value) / q.price;
-    const detail = `${c.symbol} is ${fmtPrice(q.price)}`;
-    return { verdict: off <= 0.02 ? 'confirmed' : 'contradicted', detail, source: this.venueLabel };
+    return { verdict: off <= 0.02 ? 'confirmed' : 'contradicted', detail: `${c.symbol} is ${fmtPrice(q.price)}`, source: q.source };
   }
 
   private async unlock(c: Claim): Promise<ClaimCheck> {
     if (!c.symbol) return { verdict: 'unverified', detail: 'which token?' };
     const mine = this.unlocks.events.filter((e) => e.symbol === c.symbol);
-    if (mine.length === 0) return { verdict: 'unverified', detail: `no ${c.symbol} unlock data`, source: this.unlocks.label };
+    if (mine.length === 0) return { verdict: 'unverified', detail: `no ${c.symbol} unlock data` };
     const now = this.now();
     const [from, to] = windowFor(c.when, now);
     const inWindow = mine.find((e) => {

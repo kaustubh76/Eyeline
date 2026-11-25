@@ -1,19 +1,20 @@
 {
-  "title": "Café meeting with Rahul (scripted replay)",
-  "meeting": { "attendee": "Rahul", "summary": "Coffee w/ Rahul (SOL fund)", "inMinutes": 2 },
+  "title": "Coffee with Rahul (scripted lines - every number on the lens is live)",
+  "_comment": "Tokens are filled from the live market at start: {px:SYM}, {stop:SYM:-3%}, {funding:SYM:wrong} (the opposite of live funding, so the check says NO from real data), {crowd:SYM:wrong}. Set DEMO_COUNTERPART_TELEGRAM to a real test contact to send the follow-up DM on camera.",
+  "meeting": { "with": "Rahul Mehta", "title": "Coffee w/ Rahul (SOL fund)", "inMinutes": 2, "telegram": "@rahul_demo" },
   "steps": [
-    { "at": 2000, "speaker": "other", "text": "Good to finally meet. Honestly Solana looks heavy here after that run." },
-    { "at": 9000, "speaker": "self", "text": "Yeah, it's been choppy this week." },
-    { "at": 15000, "speaker": "other", "text": "Funding on SOL is negative right now, shorts are crowded." },
-    { "at": 27000, "speaker": "other", "text": "Wait, are you still long Solana?" },
-    { "at": 34000, "speaker": "self", "text": "I am, but I'll trim half my SOL into this bounce." },
-    { "at": 39000, "gesture": "click", "note": "ring tap: confirm the reduce-only trim" },
-    { "at": 50000, "speaker": "other", "text": "Smart. The HYPE unlock is next week too, that's why I'm cautious." },
-    { "at": 62000, "speaker": "self", "text": "Interesting. I'm going long ETH here, stop at 3,300." },
-    { "at": 66000, "gesture": "click", "note": "ring tap: open a small testnet position" },
-    { "at": 78000, "speaker": "other", "text": "Can you send me the deck by Thursday? And intro me to Aisha next week." },
-    { "at": 86000, "speaker": "self", "text": "Done. I'll send you the deck by Thursday." },
-    { "at": 90000, "gesture": "long_press", "note": "hold: bookmark this moment" },
-    { "at": 96000, "end": true }
+    { "at": 2000, "speaker": "other", "text": "Good to finally meet. Honestly, Solana looks heavy after this week." },
+    { "at": 10000, "speaker": "self", "text": "Yeah, it's been a choppy week." },
+    { "at": 16000, "speaker": "other", "text": "And funding on SOL is {funding:SOL:wrong} right now, {crowd:SOL:wrong} are crowded." },
+    { "at": 28000, "speaker": "other", "text": "Wait, are you still long Solana?" },
+    { "at": 36000, "speaker": "self", "text": "I am, but I'll trim half my SOL into this bounce." },
+    { "at": 41000, "gesture": "click", "note": "tap: confirm the reduce-only trim" },
+    { "at": 54000, "speaker": "other", "text": "Smart. The HYPE unlock is next week too, that's why I'm cautious." },
+    { "at": 66000, "speaker": "self", "text": "Fair. I'm going long ETH here, stop at {stop:ETH:-3%}." },
+    { "at": 71000, "gesture": "click", "note": "tap: open a small position with the stop" },
+    { "at": 84000, "speaker": "other", "text": "Can you send me the deck by Thursday? And intro me to Aisha next week." },
+    { "at": 92000, "speaker": "self", "text": "Done. I'll send you the deck by Thursday." },
+    { "at": 96000, "gesture": "long_press", "note": "hold: bookmark this moment" },
+    { "at": 102000, "end": true }
   ]
 }

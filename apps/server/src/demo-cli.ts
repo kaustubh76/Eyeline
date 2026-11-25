@@ -1,52 +1,71 @@
 /**
- * `npm run demo` — replays the café conversation in the terminal and prints
- * exactly what the lens shows, card by card, then the recap. Needs no keys.
+ * `npm run demo` - replays the café conversation in the terminal and prints
+ * exactly what the lens shows, card by card, then the recap. No keys needed:
+ * prices are live (or a labelled snapshot offline); the book is the demo book.
  */
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { config } from './config.js';
+import type { LensFrame, ToGlasses } from '@eyeline/conversation-kit';
+import { loadConfig } from './config.js';
 import { loadDemo, runDemo } from './demo.js';
-import { FactChecker, loadUnlocks } from './facts.js';
 import { recapPlainText } from './recap.js';
 import { buildServices } from './services.js';
-import { Wearer, type ToGlasses } from './session.js';
+import { Wearer } from './wearer.js';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
-const dataDir = join(root, 'data');
+const base = loadConfig();
+const live = process.env['DEMO_LIVE_EXCHANGE'] === '1';
+const services = await buildServices(
+  { ...base, forceMock: !live, followupDelayMs: 2_147_000_000, stt: { ...base.stt, whisper: false }, telegram: { ...base.telegram, session: undefined } },
+  root,
+  () => {},
+);
+await services.ready;
 
-const live = process.env.DEMO_LIVE_EXCHANGE === '1';
-const services = buildServices({ ...config, forceMock: !live, followupDelayMs: 2_147_000_000 }, dataDir, () => {});
-services.facts = new FactChecker(services.exchange, loadUnlocks(join(dataDir, 'unlocks.demo.json')), () => new Date(), live ? 'binance' : 'mock');
-
-const W = 34;
-const box = (label: string, text: string) => {
-  const lines = text.split('\n');
+const W = 64;
+const box = (label: string, f: LensFrame) => {
+  const lines = [f.title, ...f.body, ...(f.hint ? [`  ${f.hint}`] : [])];
   const top = `+-- ${label} ${'-'.repeat(Math.max(0, W - label.length - 4))}+`;
-  return [top, ...lines.map((l) => `| ${l.padEnd(W - 1)}|`), `+${'-'.repeat(W)}+`].join('\n');
+  const frame = f.decision ? '#' : '|';
+  return [top, ...lines.map((l) => `${frame} ${l.padEnd(W - 1)}${frame}`), `+${'-'.repeat(W)}+`].join('\n');
 };
 
 let clockLabel = '00:00';
+let lastFrame = '';
 const send = (m: ToGlasses) => {
-  if (m.t === 'card') console.log(`\n${box(`LENS ${clockLabel}`, m.text)}`);
-  else if (m.t === 'transcript' && m.final) console.log(`  ${m.speaker === 'self' ? 'YOU ' : 'THEM'} ${m.text}`);
+  if (m.t === 'frame' && m.frame) {
+    const key = `${m.frame.id}:${m.frame.rev}`;
+    if (key === lastFrame) return;
+    lastFrame = key;
+    console.log(`\n${box(`LENS ${clockLabel} | ${m.frame.tone}`, m.frame)}`);
+  } else if (m.t === 'transcript' && m.final) console.log(`  ${m.speaker === 'self' ? 'YOU ' : m.speaker === 'other' ? 'THEM' : ' ?  '} ${m.text}`);
   else if (m.t === 'state' && m.note) console.log(`  [${m.note}]`);
 };
 
-const wearer = new Wearer(services, send);
-const script = loadDemo(join(dataDir, 'demo-script.json'));
-console.log(`EYELINE demo: ${script.title}\nexchange: ${services.exchange.venue}\n`);
+const script = loadDemo(join(services.dataDir, 'demo-script.json'));
+console.log(`EYELINE demo: ${script.title}`);
+console.log(`market: ${services.market.health().filter((h) => h.up).map((h) => h.name).join(' > ')} | book: ${services.demoExchange.venue}\n`);
 
-const recap = await runDemo(wearer, script, {
+const w = new Wearer('cli-demo', services);
+w.attach(send);
+await new Promise((r) => setTimeout(r, 300));
+
+const recap = await runDemo(w, script, services.market, {
+  autotap: true,
+  liveExchange: live,
   onStep: (s) => {
     const sec = Math.floor(s.at / 1000);
     clockLabel = `${String(Math.floor(sec / 60)).padStart(2, '0')}:${String(sec % 60).padStart(2, '0')}`;
     if (s.gesture) console.log(`  >> ${s.note ?? s.gesture}`);
   },
 });
+await new Promise((r) => setTimeout(r, 300));
 
 if (recap) {
-  console.log('\n================ RECAP (Telegram / Notion / Gmail draft) ================\n');
+  console.log('\n================ RECAP (saved, and sent to Telegram / Notion / Gmail when configured) ================\n');
   console.log(recapPlainText(recap));
 }
-services.telegram?.stop();
+w.dispose();
+services.bot?.stop();
+services.nudges.stop();
 process.exit(0);

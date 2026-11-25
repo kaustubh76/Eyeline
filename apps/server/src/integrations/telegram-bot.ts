@@ -1,0 +1,228 @@
+import { sleep } from '../http.js';
+import type { Store } from '../store.js';
+
+export const escapeHtml = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+
+/**
+ * Split an HTML message into Telegram-sized chunks at line boundaries. Lines
+ * longer than `max` are cut between words, never inside an entity or tag.
+ */
+export function chunkHtml(html: string, max = 3900): string[] {
+  const out: string[] = [];
+  let cur = '';
+  const pushLine = (line: string) => {
+    const candidate = cur ? `${cur}\n${line}` : line;
+    if (candidate.length <= max) {
+      cur = candidate;
+      return;
+    }
+    if (cur) out.push(cur);
+    cur = line;
+  };
+  for (const line of html.split('\n')) {
+    if (line.length <= max) {
+      pushLine(line);
+      continue;
+    }
+    let rest = line;
+    while (rest.length > max) {
+      let cut = rest.lastIndexOf(' ', max);
+      if (cut <= 0) cut = max;
+      // never end a chunk inside "&amp;" or "<b>"
+      const amp = rest.lastIndexOf('&', cut);
+      if (amp > cut - 8 && rest.indexOf(';', amp) >= cut) cut = amp;
+      const lt = rest.lastIndexOf('<', cut);
+      if (lt > rest.lastIndexOf('>', cut)) cut = lt;
+      pushLine(rest.slice(0, cut));
+      rest = rest.slice(cut).trimStart();
+    }
+    if (rest) pushLine(rest);
+  }
+  if (cur) out.push(cur);
+  return out;
+}
+
+export interface InlineButton {
+  text: string;
+  /** callback_data, at most 64 bytes. */
+  data?: string;
+  url?: string;
+}
+
+interface Update {
+  update_id: number;
+  message?: { message_id: number; chat: { id: number; type: string }; text?: string; from?: { first_name?: string } };
+  callback_query?: { id: string; data?: string; message?: { message_id: number; chat: { id: number } } };
+}
+
+export type CommandHandler = (args: string) => Promise<string | void>;
+export type CallbackHandler = (data: string, messageId: number | undefined) => Promise<string | void>;
+
+export interface TelegramBotOptions {
+  botToken: string;
+  chatId?: string;
+  store: Store;
+  log?: (msg: string) => void;
+  fetchImpl?: typeof fetch;
+}
+
+/**
+ * Telegram Bot API: the always-on half of EYELINE's Telegram integration.
+ * Delivers recaps with one-tap buttons, answers a few commands, and only
+ * ever talks to the one chat that sent /start (or TELEGRAM_CHAT_ID).
+ */
+export class TelegramBot {
+  private chatId: string | undefined;
+  private offset: number;
+  private polling = false;
+  private lastSent = 0;
+  private readonly f: typeof fetch;
+  private commands = new Map<string, CommandHandler>();
+  private callbacks = new Map<string, CallbackHandler>();
+
+  constructor(private readonly o: TelegramBotOptions) {
+    const saved = o.store.read<{ chatId?: string; offset?: number }>('telegram-bot.json', {});
+    this.chatId = o.chatId ?? saved.chatId;
+    this.offset = saved.offset ?? 0;
+    this.f = o.fetchImpl ?? fetch;
+  }
+
+  get linked(): boolean {
+    return Boolean(this.chatId);
+  }
+
+  onCommand(name: string, h: CommandHandler): void {
+    this.commands.set(name, h);
+  }
+
+  /** Handle callback_data starting with `prefix:`. */
+  onCallback(prefix: string, h: CallbackHandler): void {
+    this.callbacks.set(prefix, h);
+  }
+
+  private persist(): void {
+    this.o.store.write('telegram-bot.json', { chatId: this.chatId, offset: this.offset });
+  }
+
+  private async call<T>(method: string, body: unknown, timeoutMs = 15_000): Promise<T> {
+    for (let attempt = 0; ; attempt++) {
+      const res = await this.f(`https://api.telegram.org/bot${this.o.botToken}/${method}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+        signal: AbortSignal.timeout(timeoutMs),
+      });
+      const j = (await res.json()) as { ok: boolean; result: T; description?: string; parameters?: { retry_after?: number } };
+      if (j.ok) return j.result;
+      if (res.status === 429 && attempt < 2) {
+        await sleep(((j.parameters?.retry_after ?? 1) + 0.2) * 1000);
+        continue;
+      }
+      throw new Error(`Telegram ${method}: ${j.description ?? res.status}`);
+    }
+  }
+
+  /** Long-poll for updates until stop(). Safe to call more than once. */
+  start(): void {
+    if (this.polling) return;
+    this.polling = true;
+    void this.loop();
+  }
+
+  stop(): void {
+    this.polling = false;
+  }
+
+  private async loop(): Promise<void> {
+    while (this.polling) {
+      try {
+        const updates = await this.call<Update[]>('getUpdates', { offset: this.offset, timeout: 25, allowed_updates: ['message', 'callback_query'] }, 35_000);
+        for (const u of updates) {
+          this.offset = u.update_id + 1;
+          await this.handle(u).catch((e) => this.o.log?.(`telegram: ${(e as Error).message}`));
+        }
+        if (updates.length) this.persist();
+      } catch {
+        if (this.polling) await sleep(3000);
+      }
+    }
+  }
+
+  private async handle(u: Update): Promise<void> {
+    if (u.callback_query) {
+      const q = u.callback_query;
+      if (!this.chatId || String(q.message?.chat.id) !== this.chatId) return;
+      const data = q.data ?? '';
+      const h = this.callbacks.get(data.split(':')[0] ?? '');
+      const toast = h ? await h(data, q.message?.message_id).catch((e) => `Failed: ${(e as Error).message}`) : 'Unknown action';
+      await this.call('answerCallbackQuery', { callback_query_id: q.id, text: (toast ?? 'Done').slice(0, 190) }).catch(() => undefined);
+      return;
+    }
+    const m = u.message;
+    if (!m?.text?.startsWith('/')) return;
+    const chat = String(m.chat.id);
+    const [cmdRaw, ...rest] = m.text.trim().split(/\s+/);
+    const cmd = (cmdRaw ?? '').slice(1).split('@')[0]!.toLowerCase();
+    if (cmd === 'start') {
+      if (this.chatId && this.chatId !== chat) {
+        await this.call('sendMessage', { chat_id: chat, text: 'This EYELINE server is linked to another chat.' }).catch(() => undefined);
+        return;
+      }
+      if (!this.chatId) {
+        this.chatId = chat;
+        this.persist();
+        this.o.log?.(`Telegram linked to chat ${chat}`);
+      }
+      await this.send(
+        [
+          '<b>EYELINE is linked.</b>',
+          'Recaps of your conversations land here, with one-tap follow-ups.',
+          '',
+          '/book - your positions',
+          '/last - the last recap',
+          '/mute 30 - quiet cues for 30 min',
+          '/forget - delete stored recaps',
+        ].join('\n'),
+      );
+      return;
+    }
+    if (chat !== this.chatId) return;
+    const h = this.commands.get(cmd);
+    const reply = h ? await h(rest.join(' ')).catch((e) => `Failed: ${escapeHtml((e as Error).message)}`) : `Unknown command /${escapeHtml(cmd)}`;
+    if (reply) await this.send(reply);
+  }
+
+  /** Send to the linked chat. Buttons go on the last chunk. Returns that message's id. */
+  async send(html: string, buttons?: InlineButton[][]): Promise<number | null> {
+    if (!this.chatId) return null;
+    const chunks = chunkHtml(html);
+    let id: number | null = null;
+    for (let i = 0; i < chunks.length; i++) {
+      const wait = this.lastSent + 1100 - Date.now();
+      if (wait > 0) await sleep(wait);
+      const last = i === chunks.length - 1;
+      const r = await this.call<{ message_id: number }>('sendMessage', {
+        chat_id: this.chatId,
+        text: chunks[i],
+        parse_mode: 'HTML',
+        link_preview_options: { is_disabled: true },
+        ...(last && buttons ? { reply_markup: { inline_keyboard: buttons.map((row) => row.map((b) => (b.url ? { text: b.text, url: b.url } : { text: b.text, callback_data: (b.data ?? '').slice(0, 64) }))) } } : {}),
+      });
+      this.lastSent = Date.now();
+      id = r.message_id;
+    }
+    return id;
+  }
+
+  async edit(messageId: number, html: string, buttons?: InlineButton[][]): Promise<void> {
+    if (!this.chatId) return;
+    await this.call('editMessageText', {
+      chat_id: this.chatId,
+      message_id: messageId,
+      text: chunkHtml(html)[0],
+      parse_mode: 'HTML',
+      link_preview_options: { is_disabled: true },
+      reply_markup: { inline_keyboard: (buttons ?? []).map((row) => row.map((b) => (b.url ? { text: b.text, url: b.url } : { text: b.text, callback_data: (b.data ?? '').slice(0, 64) }))) },
+    }).catch(() => undefined);
+  }
+}

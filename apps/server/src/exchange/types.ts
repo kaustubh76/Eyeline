@@ -1,4 +1,11 @@
-import type { MarketProvider, Position, PositionProvider, Side } from '@eyeline/conversation-kit';
+import type { Position, PositionProvider, Side } from '@eyeline/conversation-kit';
+
+export interface StopResult {
+  requested: number;
+  placed: boolean;
+  id?: string | number;
+  error?: string;
+}
 
 export interface Fill {
   ok: boolean;
@@ -7,17 +14,38 @@ export interface Fill {
   qty: number;
   avgPrice?: number;
   orderId?: string | number;
+  clientOrderId?: string;
   venue: string;
   error?: string;
+  /** Protective stop that came with an open: placed or not, never silent. */
+  stop?: StopResult;
+  notionalUsd?: number;
+  leverage?: number;
 }
 
-/** Everything EYELINE needs from an exchange: quotes, the book, and safe actions. */
-export interface Exchange extends MarketProvider, PositionProvider {
+export interface OrderOptions {
+  /** Idempotency key: derived from the card id, so one card can never fill twice. */
+  clientOrderId?: string;
+}
+
+export interface SelfCheck {
+  ok: boolean;
+  lines: string[];
+}
+
+/** Everything EYELINE needs from a venue: the book, and safe actions on it. */
+export interface Exchange extends PositionProvider {
+  /** Long name for recaps, e.g. "Binance Futures testnet". */
   readonly venue: string;
+  /** Short label for the lens, e.g. "testnet". */
+  readonly label: string;
+  /** True for the in-memory demo book. */
+  readonly demo: boolean;
+  selfCheck(): Promise<SelfCheck>;
   /** Reduce-only market order closing `fraction` of the position. */
-  reduce(symbol: string, fraction: number): Promise<Fill>;
+  reduce(symbol: string, fraction: number, o?: OrderOptions): Promise<Fill>;
   /** Open a small position (capped notional) with an optional protective stop. */
-  open(symbol: string, side: Side, notionalUsd: number, stop?: number): Promise<Fill>;
+  open(symbol: string, side: Side, notionalUsd: number, stop?: number, o?: OrderOptions): Promise<Fill>;
 }
 
 export type { Position };

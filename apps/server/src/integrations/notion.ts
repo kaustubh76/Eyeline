@@ -1,5 +1,6 @@
 import { existsSync, readFileSync } from 'node:fs';
 import type { NotesProvider } from '@eyeline/conversation-kit';
+import { fetchJson } from '../http.js';
 
 const NOTION_VERSION = '2022-06-28';
 
@@ -12,41 +13,39 @@ export interface NotionOptions {
 
 type RichText = { plain_text?: string }[];
 
+export interface PersonInfo {
+  note?: string;
+  telegram?: string;
+  email?: string;
+}
+
 /**
- * Notion: reads one-line notes (your own prep notes per coin/person) and
- * writes the post-conversation recap as a page.
- *
- * Notes DB shape:  Name (title) = "SOL" / "Rahul",  Note (rich text) = one line.
- * Recap DB shape:  Name (title). Body is written as blocks.
+ * Notion: one-line notes per coin/person (Name, Note, optional Telegram and
+ * Email columns), and recap pages (Name title + body blocks).
  */
 export class Notion {
-  private readonly f: typeof fetch;
-  constructor(private readonly o: NotionOptions) {
-    this.f = o.fetchImpl ?? fetch;
-  }
+  constructor(private readonly o: NotionOptions) {}
 
-  private async api<T>(path: string, body: unknown): Promise<T> {
-    const res = await this.f(`https://api.notion.com/v1${path}`, {
+  private api<T>(path: string, body: unknown): Promise<T> {
+    return fetchJson<T>(`https://api.notion.com/v1${path}`, {
       method: 'POST',
-      headers: {
-        Authorization: `Bearer ${this.o.token}`,
-        'Notion-Version': NOTION_VERSION,
-        'Content-Type': 'application/json',
-      },
+      headers: { Authorization: `Bearer ${this.o.token}`, 'Notion-Version': NOTION_VERSION, 'Content-Type': 'application/json' },
       body: JSON.stringify(body),
+      timeoutMs: 6000,
+      fetchImpl: this.o.fetchImpl,
     });
-    if (!res.ok) throw new Error(`Notion ${path} ${res.status}`);
-    return (await res.json()) as T;
   }
 
-  async lookup(query: string): Promise<string | null> {
+  async person(query: string): Promise<PersonInfo | null> {
     if (!this.o.notesDatabaseId) return null;
-    const j = await this.api<{ results: { properties: Record<string, { rich_text?: RichText }> }[] }>(
+    const j = await this.api<{ results: { properties: Record<string, { rich_text?: RichText; email?: string }> }[] }>(
       `/databases/${this.o.notesDatabaseId}/query`,
       { filter: { property: 'Name', title: { equals: query } }, page_size: 1 },
     );
-    const note = j.results[0]?.properties['Note']?.rich_text?.map((t) => t.plain_text ?? '').join('');
-    return note && note.trim() ? note.trim() : null;
+    const p = j.results[0]?.properties;
+    if (!p) return null;
+    const text = (k: string) => p[k]?.rich_text?.map((t) => t.plain_text ?? '').join('').trim() || undefined;
+    return { note: text('Note'), telegram: text('Telegram'), email: p['Email']?.email ?? text('Email') };
   }
 
   /** Create a recap page. Returns its URL. */
@@ -57,11 +56,7 @@ export class Notion {
       if (s.bullets.length === 0) continue;
       children.push({ object: 'block', type: 'heading_3', heading_3: { rich_text: [{ type: 'text', text: { content: s.heading } }] } });
       for (const b of s.bullets) {
-        children.push({
-          object: 'block',
-          type: 'bulleted_list_item',
-          bulleted_list_item: { rich_text: [{ type: 'text', text: { content: b.slice(0, 1900) } }] },
-        });
+        children.push({ object: 'block', type: 'bulleted_list_item', bulleted_list_item: { rich_text: [{ type: 'text', text: { content: b.slice(0, 1900) } }] } });
       }
     }
     const j = await this.api<{ url?: string }>('/pages', {
@@ -73,21 +68,40 @@ export class Notion {
   }
 }
 
-/** Notes from Notion when connected, otherwise from data/notes.json. */
+/**
+ * Your notes: Notion when connected, else data/notes.json. Local entries are
+ * either a line ("SOL": "your thesis...") or a person
+ * ("Rahul": { "note": "...", "telegram": "@rahul_fund", "email": "..." }).
+ */
 export class NotesSource implements NotesProvider {
-  private local: Record<string, string> = {};
-  constructor(private readonly notion: Notion | null, localPath: string) {
+  private local: Record<string, PersonInfo> = {};
+  private cache = new Map<string, { at: number; v: PersonInfo | null }>();
+
+  constructor(
+    private readonly notion: Notion | null,
+    localPath: string,
+  ) {
     if (existsSync(localPath)) {
-      const raw = JSON.parse(readFileSync(localPath, 'utf8')) as Record<string, string>;
-      for (const [k, v] of Object.entries(raw)) if (!k.startsWith('_')) this.local[k.toLowerCase()] = v;
+      const raw = JSON.parse(readFileSync(localPath, 'utf8')) as Record<string, string | PersonInfo>;
+      for (const [k, v] of Object.entries(raw)) {
+        if (k.startsWith('_')) continue;
+        this.local[k.toLowerCase()] = typeof v === 'string' ? { note: v } : v;
+      }
     }
   }
 
+  async person(query: string): Promise<PersonInfo | null> {
+    const key = query.toLowerCase();
+    const hit = this.cache.get(key);
+    if (hit && Date.now() - hit.at < 300_000) return hit.v;
+    let v: PersonInfo | null = null;
+    if (this.notion) v = await this.notion.person(query).catch(() => null);
+    v ??= this.local[key] ?? null;
+    this.cache.set(key, { at: Date.now(), v });
+    return v;
+  }
+
   async lookup(query: string): Promise<string | null> {
-    if (this.notion) {
-      const hit = await this.notion.lookup(query).catch(() => null);
-      if (hit) return hit;
-    }
-    return this.local[query.toLowerCase()] ?? null;
+    return (await this.person(query))?.note ?? null;
   }
 }

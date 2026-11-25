@@ -136,6 +136,11 @@ export class CueEngine {
     return this.opts.now() < this.mutedUntil;
   }
 
+  /** The engine clock (ms). */
+  get nowMs(): number {
+    return this.opts.now();
+  }
+
   /** Feed a transcript segment. Interim segments are ignored. Returns cards produced. */
   async ingest(seg: TranscriptSegment): Promise<Card[]> {
     if (!seg.isFinal || seg.text.trim().length === 0) return [];
@@ -236,7 +241,8 @@ export class CueEngine {
     const cur = this.shown;
 
     if (cur?.expiresAtMs !== undefined && now >= cur.expiresAtMs) {
-      this.ledger.expired.push({ tMs: now, speaker: 'self', item: { title: cur.title } });
+      // Only an unanswered decision is worth a line in the recap.
+      if (cur.tone === 'decision') this.ledger.expired.push({ tMs: now, speaker: 'self', item: { title: cur.title } });
       this.setShown(null, now);
     } else if (cur && !cur.sticky && now - this.shownAt >= this.o.holdMs) {
       this.setShown(null, now);

@@ -1,41 +1,107 @@
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
-import { randomInt } from 'node:crypto';
+import { networkInterfaces } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { WebSocketServer, type WebSocket } from 'ws';
-import type { Gesture, SpeakerRole } from '@eyeline/conversation-kit';
+import { fmtPct, fmtPrice, ROLE_OF_BYTE, type ToGlasses } from '@eyeline/conversation-kit';
 import { config } from './config.js';
 import { loadDemo, runDemo } from './demo.js';
-import { FactChecker, loadUnlocks } from './facts.js';
+import { escapeHtml } from './integrations/telegram-bot.js';
+import { Pairing } from './pairing.js';
+import { Registry } from './registry.js';
 import { buildServices } from './services.js';
-import { Wearer, type InputSource, type ToGlasses } from './session.js';
+import { parseClient } from './validate.js';
+import type { Wearer } from './wearer.js';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
-const dataDir = join(root, 'data');
 const log = (m: string) => console.log(`[eyeline] ${m}`);
 
-const services = buildServices(config, dataDir, log);
-const pairCode = config.pairCode ?? String(randomInt(100_000, 1_000_000));
+const services = await buildServices(config, root, log);
+const pairing = new Pairing(services.store, config.pairCode);
+const registry = new Registry(services);
+const demoScript = () => loadDemo(join(services.dataDir, 'demo-script.json'));
+const demoRunning = new WeakSet<Wearer>();
 
-const ROLE: Record<number, SpeakerRole> = { 0: 'unknown', 1: 'self', 2: 'other' };
-const GESTURES = new Set<Gesture>(['click', 'double_click', 'up', 'down', 'long_press']);
-const SOURCES = new Set<InputSource>(['ring', 'right', 'left', 'unknown']);
-
-function cors(res: ServerResponse) {
-  res.setHeader('Access-Control-Allow-Origin', config.corsOrigin);
-  res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
-  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, X-Pair-Code');
+async function startDemo(w: Wearer, o: { speed?: number; autotap?: boolean } = {}): Promise<void> {
+  if (w.live) return w.toast('end the conversation first');
+  if (demoRunning.has(w)) return;
+  demoRunning.add(w);
+  try {
+    await runDemo(w, demoScript(), services.market, {
+      realtime: true,
+      speed: Math.min(10, Math.max(1, o.speed ?? 1)),
+      autotap: o.autotap ?? false,
+      liveExchange: process.env['DEMO_EXCHANGE'] === 'live',
+      counterpartTelegram: process.env['DEMO_COUNTERPART_TELEGRAM'],
+    });
+  } catch (e) {
+    log(`demo: ${(e as Error).message}`);
+  } finally {
+    demoRunning.delete(w);
+  }
 }
 
+/* ------------------------------ Telegram ------------------------------ */
+
+services.tgUser?.onMessage((m) => {
+  for (const w of registry.all()) void w.onTelegram(m);
+});
+
+if (services.bot) {
+  const bot = services.bot;
+  bot.onCommand('book', async () => {
+    const ps = await services.exchange.getPositions();
+    if (!ps.length) return `<b>Book</b> (${escapeHtml(services.exchange.venue)})\nflat`;
+    return [`<b>Book</b> (${escapeHtml(services.exchange.venue)})`, ...ps.map((p) => `• ${p.symbol} ${p.side.toUpperCase()}${p.leverage ? ` ${p.leverage}x` : ''} ${fmtPct(p.pnlPct)} | entry ${fmtPrice(p.entry)} | mark ${fmtPrice(p.mark)}`)].join('\n');
+  });
+  bot.onCommand('last', async () => {
+    const r = services.recaps[services.recaps.length - 1];
+    if (!r) return 'No recaps yet.';
+    return [`<b>${escapeHtml(r.title)}</b>`, ...r.gist.map((g) => `• ${escapeHtml(g)}`)].join('\n');
+  });
+  bot.onCommand('mute', async (args) => {
+    const minutes = Math.min(240, Math.max(1, Number(args) || 30));
+    for (const w of registry.all()) {
+      w.engine.mute(minutes * 60_000);
+      w.toast(`cues muted ${minutes} min`);
+    }
+    return `Cues muted for ${minutes} min.`;
+  });
+  bot.onCommand('forget', async () => {
+    services.store.remove('recaps');
+    services.recaps.length = 0;
+    return 'Deleted every stored recap on this server.';
+  });
+  bot.onCallback('fu', async (data, messageId) => {
+    const recapId = data.slice(3);
+    const w = registry.primary();
+    if (!w) return 'Open EYELINE on the glasses first';
+    const result = await w.sendFollowup(recapId);
+    if (messageId && result.startsWith('Sent')) {
+      const r = services.recaps.find((x) => x.id === recapId);
+      if (r) await bot.edit(messageId, `<b>${escapeHtml(r.title)}</b>\n\nFollow-up sent to ${escapeHtml(r.counterpart?.name ?? 'them')}:\n<i>${escapeHtml(r.followupMessage)}</i>`);
+    }
+    return result;
+  });
+}
+
+/* ------------------------------ HTTP + WebSocket ------------------------------ */
+
 const server = createServer((req: IncomingMessage, res: ServerResponse) => {
-  cors(res);
-  if (req.method === 'OPTIONS') {
-    res.writeHead(204).end();
-    return;
-  }
+  res.setHeader('Access-Control-Allow-Origin', config.corsOrigin);
+  res.setHeader('Access-Control-Allow-Methods', 'GET, OPTIONS');
+  if (req.method === 'OPTIONS') return void res.writeHead(204).end();
   if (req.url === '/health') {
     res.writeHead(200, { 'Content-Type': 'application/json' });
-    res.end(JSON.stringify({ ok: true, exchange: services.exchange.venue, stt: services.sttName }));
+    res.end(
+      JSON.stringify({
+        ok: true,
+        exchange: services.exchange.venue,
+        stt: services.sttName(),
+        market: services.market.health(),
+        telegram: { bot: services.bot?.linked ?? false, account: services.tgUser?.ready ?? false },
+      }),
+    );
     return;
   }
   res.writeHead(404).end();
@@ -43,74 +109,101 @@ const server = createServer((req: IncomingMessage, res: ServerResponse) => {
 
 const wss = new WebSocketServer({ server, path: '/ws', maxPayload: 256 * 1024 });
 
-wss.on('connection', (ws: WebSocket) => {
+wss.on('connection', (ws: WebSocket, req: IncomingMessage) => {
+  const ip = (req.headers['x-forwarded-for'] as string | undefined)?.split(',')[0]?.trim() ?? req.socket.remoteAddress ?? '?';
+  const token = {};
   let wearer: Wearer | null = null;
-  let demoRunning = false;
+  let deviceId = '';
+  let alive = true;
   const send = (m: ToGlasses) => {
     if (ws.readyState === ws.OPEN) ws.send(JSON.stringify(m));
   };
   const authTimer = setTimeout(() => wearer || ws.close(4001, 'pair first'), 10_000);
+  const heartbeat = setInterval(() => {
+    if (!alive) return void ws.terminate();
+    alive = false;
+    ws.ping();
+  }, 20_000);
+  ws.on('pong', () => (alive = true));
 
-  ws.on('message', async (data, isBinary) => {
-    try {
-      if (isBinary) {
-        if (!wearer) return;
-        const buf = data as Buffer;
-        if (buf.length < 3) return;
-        const role = ROLE[buf[0] ?? 0] ?? 'unknown';
-        wearer.pushAudio(new Uint8Array(buf.buffer, buf.byteOffset + 1, buf.length - 1), role);
+  ws.on('message', (data, isBinary) => {
+    alive = true;
+    if (isBinary) {
+      const buf = data as Buffer;
+      if (wearer && buf.length > 2) wearer.pushAudio(new Uint8Array(buf.buffer, buf.byteOffset + 1, buf.length - 1), ROLE_OF_BYTE[buf[0] ?? 0] ?? 'unknown');
+      return;
+    }
+    const msg = parseClient(String(data));
+    if (!msg) return;
+    if (!wearer) {
+      if (msg.t !== 'hello') return;
+      const r = pairing.pair(ip, msg.deviceId, { code: msg.code, token: msg.token });
+      if (!r.ok) {
+        log(`pairing refused for ${ip}: ${r.reason}`);
+        ws.close(r.reason === 'locked' ? 4029 : 4003, r.reason);
         return;
       }
-      const msg = JSON.parse(String(data)) as { t: string; code?: string; gesture?: Gesture; source?: InputSource; speed?: number };
-      if (!wearer) {
-        if (msg.t === 'hello' && msg.code === pairCode) {
-          clearTimeout(authTimer);
-          wearer = new Wearer(services, send, log);
-          ws.send(JSON.stringify({ t: 'paired' }));
-          await wearer.hello();
-        } else {
-          ws.close(4003, 'bad pairing code');
-        }
+      clearTimeout(authTimer);
+      deviceId = r.deviceId;
+      send({ t: 'paired', token: r.token, deviceId, serverVersion: '0.2.0' });
+      wearer = registry.attach(deviceId, token, send);
+      wearer.runDemoHook = () => startDemo(wearer!);
+      log(`paired ${deviceId.slice(0, 6)} from ${ip} (${msg.app?.host ?? 'browser'})`);
+      return;
+    }
+    const w = wearer;
+    const run = (p: Promise<unknown> | void) => void Promise.resolve(p).catch((e) => log(`${msg.t}: ${(e as Error).message}`));
+    switch (msg.t) {
+      case 'input':
+        return run(w.input(msg.gesture, { cardId: msg.cardId, rev: msg.rev, shownForMs: msg.shownForMs }));
+      case 'menu':
+        return run(w.menu(msg.item));
+      case 'lifecycle':
+        return w.lifecycle(msg.event);
+      case 'start':
+        return run(w.start());
+      case 'stop':
+        return run(w.stop());
+      case 'brief':
+        return run(w.showBrief());
+      case 'view':
+        return run(w.showView(msg.name));
+      case 'demo':
+        return run(startDemo(w, { speed: msg.speed, autotap: msg.autotap }));
+      default:
         return;
-      }
-      switch (msg.t) {
-        case 'input':
-          if (msg.gesture && GESTURES.has(msg.gesture)) {
-            await wearer.input(msg.gesture, msg.source && SOURCES.has(msg.source) ? msg.source : 'unknown');
-          }
-          break;
-        case 'start':
-          await wearer.start();
-          break;
-        case 'stop':
-          await wearer.stop();
-          break;
-        case 'brief':
-          await wearer.showBrief();
-          break;
-        case 'demo': {
-          if (demoRunning || wearer.live) break;
-          demoRunning = true;
-          const demoServices = { ...services, facts: new FactChecker(services.exchange, loadUnlocks(join(dataDir, 'unlocks.demo.json'))) };
-          const demoWearer = new Wearer(demoServices, send, log);
-          await runDemo(demoWearer, loadDemo(join(dataDir, 'demo-script.json')), { realtime: true, speed: Math.min(10, Math.max(1, Number(msg.speed) || 1)) }).finally(() => {
-            demoRunning = false;
-          });
-          break;
-        }
-      }
-    } catch (e) {
-      log(`message error: ${(e as Error).message}`);
     }
   });
 
   ws.on('close', () => {
     clearTimeout(authTimer);
-    wearer?.dispose();
+    clearInterval(heartbeat);
+    if (wearer) registry.detach(deviceId, token);
   });
 });
 
+function lanIp(): string {
+  for (const list of Object.values(networkInterfaces())) {
+    for (const i of list ?? []) if (i.family === 'IPv4' && !i.internal) return i.address;
+  }
+  return 'localhost';
+}
+
 server.listen(config.port, () => {
-  log(`listening on :${config.port}  (ws path /ws)`);
-  log(`pairing code: ${pairCode}`);
+  const ip = lanIp();
+  log(`listening on :${config.port} (ws path /ws)`);
+  log(`pairing code: ${pairing.code}`);
+  log(`glasses dev URL: http://${ip}:5173/?server=${encodeURIComponent(`ws://${ip}:${config.port}/ws`)}&code=${pairing.code}`);
+  if (config.publicUrl) log(`public: ${config.publicUrl} -> wss://${new URL(config.publicUrl).host}/ws`);
+  void services.ready.then(() => log(`ready | exchange: ${services.exchange.venue} | speech: ${services.sttName()} | telegram bot: ${services.bot ? (services.bot.linked ? 'linked' : 'send /start') : 'off'} | account: ${services.tgUser?.ready ? 'on' : 'off'}`));
 });
+
+const shutdown = async () => {
+  log('shutting down: wrapping up live conversations');
+  await Promise.all(registry.all().map((w) => (w.live ? w.stop('server stopped').catch(() => null) : null)));
+  services.bot?.stop();
+  await services.tgUser?.stop();
+  process.exit(0);
+};
+process.on('SIGINT', () => void shutdown());
+process.on('SIGTERM', () => void shutdown());
