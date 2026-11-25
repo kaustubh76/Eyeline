@@ -91,6 +91,11 @@ export class TelegramBot {
     return Boolean(this.chatId);
   }
 
+  /** The bot's own identity (checks the token). */
+  async me(): Promise<{ username?: string; first_name?: string }> {
+    return this.call<{ username?: string; first_name?: string }>('getMe', {});
+  }
+
   onCommand(name: string, h: CommandHandler): void {
     this.commands.set(name, h);
   }

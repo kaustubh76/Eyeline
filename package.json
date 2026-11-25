@@ -19,7 +19,8 @@
     "sim": "npm run sim -w @eyeline/glasses",
     "telegram:login": "node --env-file-if-exists=.env apps/server/scripts/telegram-login.mjs",
     "tunnel": "node scripts/tunnel.mjs",
-    "pack": "npm run pack -w @eyeline/glasses"
+    "pack": "npm run pack -w @eyeline/glasses",
+    "doctor": "npm run doctor -w @eyeline/server"
   },
   "engines": {
     "node": ">=20.17"

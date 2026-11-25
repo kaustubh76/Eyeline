@@ -85,7 +85,7 @@ EYELINE_PUBLIC_URL=https://<that-url> npm run pack   # apps/glasses/eyeline.ehpk
 
 ### Configuration
 
-Everything is optional; anything not configured is skipped cleanly and the lens says where things went.
+Everything is optional; anything not configured is skipped cleanly and the lens says where things went. `npm run doctor` checks every integration read-only (no orders, no messages) and says what is missing.
 
 | Service | What it does | Setting |
 |---|---|---|
