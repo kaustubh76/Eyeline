@@ -2,7 +2,7 @@ import type { FromGlasses, MenuItemId, ViewName } from '@eyeline/conversation-ki
 
 const GESTURES = new Set(['click', 'double_click', 'up', 'down', 'long_press', 'long_press_release']);
 const SOURCES = new Set(['ring', 'right', 'left', 'unknown']);
-const MENU = new Set<MenuItemId>(['toggle', 'book', 'inbox', 'brief', 'mute', 'demo']);
+const MENU = new Set<MenuItemId>(['toggle', 'book', 'inbox', 'brief', 'mute', 'demo', 'voice']);
 const VIEWS = new Set<ViewName>(['book', 'inbox', 'brief']);
 const LIFECYCLE = new Set(['menu_open', 'menu_close', 'exit_prompt', 'exit', 'foreground']);
 
