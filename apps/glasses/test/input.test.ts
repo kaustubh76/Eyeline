@@ -57,3 +57,13 @@ describe('Deduper (regression: one tap, two envelopes)', () => {
     expect(d.accept({ kind: 'lifecycle', event: 'foreground_exit' })).toBe(false);
   });
 });
+
+describe('the OS menu', () => {
+  it('keeps its order (the simulator driver counts on Cafe demo being 6th) and adds My voice last', async () => {
+    const { MENU_ITEMS } = await import('@eyeline/conversation-kit/protocol');
+    expect(MENU_ITEMS.map((m) => m.label)).toEqual(['Start / end', 'My book', 'Telegram', 'Next meeting', 'Mute 10 min', 'Cafe demo', 'My voice']);
+    expect(new Set(MENU_ITEMS.map((m) => m.itemID)).size).toBe(MENU_ITEMS.length);
+    expect(MENU_ITEMS.length).toBeLessThanOrEqual(10); // firmware limit
+    for (const m of MENU_ITEMS) expect(new TextEncoder().encode(m.label).length).toBeLessThanOrEqual(16); // cut at ~16 on G2
+  });
+});

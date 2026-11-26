@@ -34,6 +34,10 @@ line(!s.exchange.demo && check.ok && !check.todo, 'exchange', `${s.exchange.venu
 const dg = config.stt.deepgramKey ? await checkDeepgramKey(config.stt.deepgramKey) : null; // read-only: no audio sent
 if (dg) line(dg.ok, 'speech-to-text', `${s.sttName()} | ${dg.detail}${config.stt.whisper ? ' | local Whisper as fallback' : ''}`);
 else line(s.sttName() !== 'none', 'speech-to-text', s.sttName() !== 'none' ? s.sttName() : config.stt.whisper ? 'local Whisper unavailable: npm install --include=optional, or set DEEPGRAM_API_KEY' : 'off: set WHISPER=1 (local, free) or DEEPGRAM_API_KEY');
+// read-only: looks at the model cache and the voiceprint files, loads nothing
+const voice = s.voice.status();
+const prints = s.voice.prints.count();
+line(s.voice.enabled && !/runtime missing/.test(voice), 'voice id', `${voice}${s.voice.enabled && prints === 0 ? ' -> teach it your voice: glasses menu > My voice' : ''}`);
 if (s.bot) {
   const bot = s.bot;
   const me = await bot.me().catch((e) => ({ error: (e as Error).message }) as { error: string });

@@ -96,7 +96,7 @@ export function hintFor(card: Card): string {
   const hold = card.actions.find((a) => a.gesture === 'long_press');
   if (tap) parts.push(`tap ${tap.label}`);
   if (dbl) parts.push(`2x ${dbl.label}`);
-  if (card.variants && card.variants.length > 1) parts.push(`swipe ${card.kind === 'message' ? 'next' : 'size'}`);
+  if (card.variants && card.variants.length > 1) parts.push(`swipe ${card.kind === 'message' ? 'next' : card.kind === 'call' || card.kind === 'manage' ? 'size' : 'more'}`);
   if (hold) parts.push(`hold ${hold.label}`);
   return parts.join(' | ');
 }

@@ -25,15 +25,16 @@ export class Store {
     }
   }
 
-  write(name: string, value: unknown): void {
-    this.writeText(name, `${JSON.stringify(value, null, 2)}\n`);
+  /** `mode`: file permissions, e.g. 0o600 for something only this user may read. */
+  write(name: string, value: unknown, o: { mode?: number } = {}): void {
+    this.writeText(name, `${JSON.stringify(value, null, 2)}\n`, o);
   }
 
-  writeText(name: string, text: string): void {
+  writeText(name: string, text: string, o: { mode?: number } = {}): void {
     const p = this.path(name);
     mkdirSync(dirname(p), { recursive: true });
     const tmp = `${p}.${process.pid}.tmp`;
-    writeFileSync(tmp, text);
+    writeFileSync(tmp, text, o.mode !== undefined ? { mode: o.mode } : undefined);
     renameSync(tmp, p);
   }
 

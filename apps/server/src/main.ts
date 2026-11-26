@@ -69,10 +69,20 @@ if (services.bot) {
     }
     return `Cues muted for ${minutes} min.`;
   });
-  bot.onCommand('forget', async () => {
-    services.store.remove('recaps');
-    services.recaps.length = 0;
-    return 'Deleted every stored recap on this server.';
+  bot.onCommand('forget', async (args) => {
+    const what = (args ?? '').trim().toLowerCase();
+    const done: string[] = [];
+    if (what === '' || what === 'recaps' || what === 'all') {
+      services.store.remove('recaps');
+      services.recaps.length = 0;
+      done.push('every stored recap');
+    }
+    if (what === 'voice' || what === 'all') {
+      const n = services.voice.prints.removeAll();
+      done.push(n ? `your voiceprint (${n} device${n === 1 ? '' : 's'})` : 'no voiceprint was stored');
+    }
+    if (!done.length) return 'Use /forget (recaps), /forget voice (your voiceprint) or /forget all.';
+    return `Deleted ${done.join(' and ')} on this server.`;
   });
   bot.onCallback('fu', async (data, messageId) => {
     const recapId = data.slice(3);
@@ -105,6 +115,7 @@ const server = createServer((req: IncomingMessage, res: ServerResponse) => {
         stt: services.sttName(),
         market: services.market.health(),
         telegram: { bot: services.bot?.linked ?? false, account: services.tgUser?.ready ?? false },
+        voice: services.voice.status(),
       }),
     );
     return;
@@ -200,7 +211,9 @@ server.listen(config.port, () => {
   log(`pairing code: ${pairing.code}`);
   log(`glasses dev URL: http://${ip}:5173/?server=${encodeURIComponent(`ws://${ip}:${config.port}/ws`)}&code=${pairing.code}`);
   if (config.publicUrl) log(`public: ${config.publicUrl} -> wss://${new URL(config.publicUrl).host}/ws`);
-  void services.ready.then(() => log(`ready | exchange: ${services.exchange.venue} | speech: ${services.sttName()} | telegram bot: ${services.bot ? (services.bot.linked ? 'linked' : 'send /start') : 'off'} | account: ${services.tgUser?.ready ? 'on' : 'off'}`));
+  void services.ready.then(() => log(`ready | exchange: ${services.exchange.venue} | speech: ${services.sttName()} | voice: ${services.voice.enabled ? `${services.voice.prints.count()} voiceprint(s)` : 'off'} | telegram bot: ${services.bot ? (services.bot.linked ? 'linked' : 'send /start') : 'off'} | account: ${services.tgUser?.ready ? 'on' : 'off'}`));
+  // With a voiceprint on file, load the speaker model now so the first conversation doesn't wait for it.
+  if (services.voice.enabled && services.voice.prints.count() > 0) void services.voice.load();
 });
 
 const shutdown = async () => {

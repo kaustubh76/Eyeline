@@ -3,7 +3,7 @@ import type { Transcriber } from '@eyeline/conversation-kit';
 /** Whisper's classic outputs on silence or noise - never real speech in a meeting. */
 const HALLUCINATION = /^\s*(\[[^\]]*\]|\([^)]*\)|you\.?|thank you\.?|thanks for watching!?|bye\.?|\.+)\s*$/i;
 
-function pcmToFloat32(pcm: Uint8Array): Float32Array {
+export function pcmToFloat32(pcm: Uint8Array): Float32Array {
   const n = Math.floor(pcm.byteLength / 2);
   const view = new DataView(pcm.buffer, pcm.byteOffset, n * 2);
   const out = new Float32Array(n);

@@ -6,7 +6,9 @@ import {
   layoutCard,
   LENS,
   lensSafe,
+  shortDate,
   statusCard,
+  VoiceTrack,
   type ActContext,
   type Card,
   type Gesture,
@@ -19,6 +21,7 @@ import {
   type SpeakerRole,
   type SttEngine,
   type ToGlasses,
+  type Tone,
   type TranscriptSegment,
   type ViewName,
 } from '@eyeline/conversation-kit';
@@ -32,6 +35,8 @@ import { messageCard, relevance, smartReplies, withDictation, type InboxContext 
 import type { InboxMessage } from './integrations/telegram-user.js';
 import { buildRecap, recapLens, type Counterpart, type Recap } from './recap.js';
 import type { Services } from './services.js';
+import { VoiceTeacher, VoiceTester, type VoiceActivity, type VoiceUi } from './voice-enroll.js';
+import type { StoredVoiceprint } from './voice-store.js';
 
 export interface StartOptions {
   scripted?: ScriptedStt;
@@ -90,6 +95,11 @@ export function wrapLines(text: string, maxLines: number, maxPx: number = LENS.m
   return lines.slice(0, maxLines);
 }
 
+/** "3 lines, 14 s | match .86" */
+export function voiceSummary(r: StoredVoiceprint): string {
+  return `${r.lines.length} lines, ${Math.round(r.speechMs / 1000)} s | match ${r.loo.mean.toFixed(2).replace(/^0/, '')}`;
+}
+
 export function clientOrderId(cardId: string): string {
   return `eyl-${cardId}`.replace(/[^A-Za-z0-9_.:/-]/g, '').slice(0, 36);
 }
@@ -118,6 +128,9 @@ export class Wearer {
   private serialChain: Promise<unknown> = Promise.resolve();
   private positionsCache: { at: number; list: Position[] } | null = null;
   private greeted = false;
+  /** Teaching or testing the wearer's voice (owns the mic while it runs). */
+  private voice: VoiceActivity | null = null;
+  private voiceStats = { self: 0, other: 0, gray: 0, none: 0 };
   lastRecap: Recap | null = null;
 
   constructor(
@@ -239,6 +252,7 @@ export class Wearer {
   start(o: StartOptions = {}): Promise<boolean> {
     return this.serial(async () => {
       if (this.pipeline) return true;
+      this.voice?.cancel('a conversation started');
       const meeting = o.meeting ?? (await this.s.agenda.nextMeeting().catch(() => null));
       const counterpart = await resolveCounterpart(meeting, { notes: this.s.notes, telegram: this.s.tgUser });
       const stt = o.scripted ?? (await this.s.makeStt(counterpart ? [counterpart.name] : []));
@@ -252,8 +266,11 @@ export class Wearer {
       const exchange = demo && !o.liveExchange ? this.s.demoExchange : this.s.exchange;
       const facts = demo ? this.s.demoFacts : this.s.facts;
       const cfg = this.s.config.binance;
+      const voice = o.scripted ? null : await this.voiceTrack();
       const pipeline = new ConversationPipeline({
         stt,
+        voice,
+        otherName: counterpart?.name,
         clock: o.clock ?? 'wall',
         providers: { market: this.s.market, positions: exchange, facts, notes: this.s.notes },
         canExecute: true,
@@ -298,19 +315,33 @@ export class Wearer {
       this.mic = o.scripted ? 'off' : 'conversation';
       this.sendState();
       this.refreshStatus(true);
-      const listening = statusCard('LISTENING', [counterpart ? `with ${first(counterpart.name)} | ${exchange.label}` : `cues appear as you talk | ${exchange.label}`, 'hold: bookmark | 2x: exit'], pipeline.engine.nowMs, 10);
+      const voiceLine = voice ? 'knows your voice' : !o.scripted && this.s.voice.enabled ? 'menu > My voice: tell you apart' : null;
+      const listening = statusCard(
+        'LISTENING',
+        [counterpart ? `with ${first(counterpart.name)} | ${exchange.label}` : `cues appear as you talk | ${exchange.label}`, ...(voiceLine ? [voiceLine] : []), 'hold: bookmark | 2x: exit'],
+        pipeline.engine.nowMs,
+        10,
+      );
       pipeline.engine.push({ ...listening, expiresAtMs: pipeline.engine.nowMs + 3000 });
-      this.log(`session started${demo ? ' (demo)' : ''} | ${exchange.venue}`);
+      this.log(`session started${demo ? ' (demo)' : ''} | ${exchange.venue}${voice ? ' | voice id on' : ''}`);
       return true;
     });
   }
 
   private onTranscript(seg: TranscriptSegment): void {
     if (seg.isFinal && this.sess) this.sess.lastFinal = seg.text;
-    this.out({ t: 'transcript', speaker: seg.speaker, text: seg.text, final: seg.isFinal });
+    // "You" / "Rahul" when the voice (or a script) says so; "You?" / "Rahul?" on weaker evidence
+    const name = seg.speaker === 'self' ? 'You' : seg.speaker === 'other' ? (this.sess?.counterpart ? first(this.sess.counterpart.name) : 'Them') : '•';
+    const sure = seg.attribution?.by === 'voice' || seg.attribution?.by === 'script';
+    const label = seg.speaker === 'unknown' || !seg.isFinal || sure ? name : `${name}?`;
+    this.out({ t: 'transcript', speaker: seg.speaker, text: seg.text, final: seg.isFinal, label });
   }
 
   pushAudio(pcm: Uint8Array, role: SpeakerRole): void {
+    if (this.voice) {
+      this.voice.push(pcm);
+      return;
+    }
     if (this.pipeline) {
       this.pipeline.push(pcm, role);
       return;
@@ -356,6 +387,8 @@ export class Wearer {
       this.refreshStatus(true);
       await p.stop().catch(() => undefined);
       this.pipeline = null;
+      const vs = this.voiceStats;
+      if (vs.self + vs.other + vs.gray > 0) this.log(`voice: ${vs.self} stretches you, ${vs.other} them, ${vs.gray} unsure, ${vs.none} too short`);
       const ledger = p.engine.ledger;
       const symbols = [...new Set(ledger.mentions.map((m) => m.symbol))];
       const quotesNow = new Map(await Promise.all(symbols.map(async (sym) => [sym, await this.s.market.getQuote(sym).catch(() => null)] as const)));
@@ -412,6 +445,11 @@ export class Wearer {
 
   async input(g: Gesture | 'long_press_release', ctx: ActContext = {}): Promise<void> {
     if (g === 'long_press_release') return this.endDictation();
+    if (this.voice) {
+      if (g === 'double_click') this.voice.cancel(this.voice.kind === 'teach' ? 'cancelled' : 'done');
+      else this.toast(this.voice.kind === 'teach' ? 'read the line aloud | 2x: cancel' : 'talk, or let them talk | 2x: done');
+      return;
+    }
     if (g === 'double_click' && this.pendingExec) {
       this.pendingExec.cancel('cancelled');
       return;
@@ -477,6 +515,7 @@ export class Wearer {
   }
 
   async menu(item: MenuItemId): Promise<void> {
+    this.voice?.cancel('menu');
     switch (item) {
       case 'toggle':
         await (this.live ? this.stop() : this.start());
@@ -488,6 +527,9 @@ export class Wearer {
       case 'demo':
         this.toast('starting the cafe demo');
         await this.runDemoHook?.();
+        return;
+      case 'voice':
+        await this.showVoice();
         return;
       default:
         await this.showView(item);
@@ -501,6 +543,7 @@ export class Wearer {
 
   lifecycle(event: 'menu_open' | 'menu_close' | 'exit_prompt' | 'exit' | 'foreground'): void {
     if (event === 'menu_open') this.pendingExec?.cancel('menu opened');
+    if (event === 'exit') this.voice?.cancel('EYELINE closed');
     if (event === 'exit' && this.live) void this.stop('closed on the glasses');
     if (event === 'foreground') this.out({ t: 'frame', frame: this.frame });
   }
@@ -549,6 +592,9 @@ export class Wearer {
           await this.start();
           return;
         }
+        if (intent.name === 'voice_teach') return this.teachVoice();
+        if (intent.name === 'voice_test') return this.testVoice();
+        if (intent.name === 'voice_delete') return this.deleteVoice();
         if (intent.name === 'send_reply') return this.sendReply(String(p['key']), String(p['text']));
         if (intent.name === 'review_followup') return this.reviewFollowup(String(p['recapId']));
         if (intent.name === 'send_followup') {
@@ -719,6 +765,120 @@ export class Wearer {
     if (m) this.engine.push(messageCard(m, [text], 60, this.engine.nowMs));
   }
 
+  /* ------------------------------ voice ------------------------------ */
+
+  /** The voice track for a conversation: only with this device's voiceprint and a loaded model. */
+  private async voiceTrack(): Promise<VoiceTrack | null> {
+    const v = this.s.voice;
+    if (!v.enabled || !v.prints.record(this.deviceId)) return null;
+    const print = v.prints.print(this.deviceId, v.modelId);
+    if (!print) {
+      this.log('voice: the stored voiceprint came from another model - teach it again (menu > My voice)');
+      return null;
+    }
+    const model = await withTimeout(v.load(), 20_000, 'voice model').catch(() => null);
+    if (!model || model.dim !== print.centroid.length) return null;
+    this.voiceStats = { self: 0, other: 0, gray: 0, none: 0 };
+    return new VoiceTrack({ embedder: model, print, onChunk: (c) => this.voiceStats[c.label]++ });
+  }
+
+  private voiceUi(): VoiceUi {
+    return {
+      show: (title: string, lines: string[], tone: Tone = 'attention') => this.engine.push({ ...statusCard(title, lines, this.engine.nowMs, 75, tone), entityKey: 'voice' }),
+      status: (text: string) => this.toast(text, 60_000),
+    };
+  }
+
+  /** Menu > My voice: what EYELINE knows about your voice, and what you can do about it. */
+  async showVoice(): Promise<void> {
+    if (this.live) return this.toast('end the conversation first');
+    const v = this.s.voice;
+    const now = this.engine.nowMs;
+    if (!v.enabled) return this.result('VOICE ID OFF', ['VOICE_ID=0 on your server', 'who spoke comes from the words']);
+    const rec = v.prints.record(this.deviceId);
+    const close = { gesture: 'double_click' as Gesture, label: 'close', intent: { type: 'dismiss' as const } };
+    const teach = { gesture: 'click' as Gesture, label: 'teach', intent: { type: 'custom' as const, name: 'voice_teach', payload: { executes: true } } };
+    if (!rec || rec.model !== v.modelId) {
+      this.engine.push({
+        ...statusCard(rec ? 'YOUR VOICE: teach it again' : 'YOUR VOICE: not set', [rec ? 'the voice model changed' : 'tells your words from theirs', 'numbers only, on your server', '3 lines to read, about 15 s'], now, 70, 'decision'),
+        kind: 'view',
+        entityKey: 'voice',
+        sticky: true,
+        expiresAtMs: now + 60_000,
+        actions: [teach, close],
+      });
+      return;
+    }
+    const variants = [
+      { title: `YOUR VOICE: set ${shortDate(new Date(rec.createdAt))}`, lines: [voiceSummary(rec), 'numbers only, on your server'], actions: [{ gesture: 'click' as Gesture, label: 'test', intent: { type: 'custom' as const, name: 'voice_test' } }, close] },
+      { title: 'TEACH IT AGAIN?', lines: ['replaces your voiceprint', '3 lines to read, about 15 s'], actions: [teach, close] },
+      { title: 'DELETE YOUR VOICE?', lines: ['who spoke comes from the words again', 'teach it again anytime'], actions: [{ gesture: 'click' as Gesture, label: 'delete', intent: { type: 'custom' as const, name: 'voice_delete', payload: { executes: true } } }, { ...close, label: 'keep' }] },
+    ];
+    this.engine.push({ ...statusCard(variants[0]!.title, variants[0]!.lines, now, 70, 'attention'), kind: 'view', entityKey: 'voice', sticky: true, expiresAtMs: now + 60_000, actions: variants[0]!.actions, variants, variant: 0 });
+  }
+
+  private async runVoice(make: () => Promise<VoiceActivity | null>): Promise<void> {
+    if (this.live) return this.toast('end the conversation first');
+    this.voice?.cancel('restarted');
+    if (!this.s.voice.enabled) return this.result('VOICE ID OFF', ['VOICE_ID=0 on your server']);
+    this.toast('● loading the voice model', 15_000);
+    const activity = await make();
+    this.refreshStatus(true);
+    if (!activity) return;
+    this.voice = activity;
+    this.mic = 'enroll';
+    this.sendState();
+    void activity.done.then(() => {
+      if (this.voice !== activity) return;
+      this.voice = null;
+      this.mic = 'off';
+      this.sendState();
+      this.refreshStatus(true);
+    });
+  }
+
+  private async model() {
+    const m = await withTimeout(this.s.voice.load(), 30_000, 'voice model').catch(() => null);
+    if (!m) this.result('VOICE ID UNAVAILABLE', ['the local voice model did not load', 'npm run doctor shows why']);
+    return m;
+  }
+
+  private teachVoice(): Promise<void> {
+    return this.runVoice(async () => {
+      const embedder = await this.model();
+      if (!embedder) return null;
+      return new VoiceTeacher({
+        embedder,
+        ui: this.voiceUi(),
+        consentAt: new Date().toISOString(),
+        wrap: (text, n) => wrapLines(text, n),
+        save: (r) => {
+          this.s.voice.prints.save(this.deviceId, r);
+          this.log(`voice: voiceprint saved (${r.lines.length} lines, ${Math.round(r.speechMs / 1000)} s, match ${r.loo.mean})`);
+        },
+        log: (m) => this.log(m),
+      });
+    });
+  }
+
+  private testVoice(): Promise<void> {
+    return this.runVoice(async () => {
+      const print = this.s.voice.prints.print(this.deviceId, this.s.voice.modelId);
+      if (!print) {
+        await this.showVoice();
+        return null;
+      }
+      const embedder = await this.model();
+      return embedder ? new VoiceTester({ embedder, print, ui: this.voiceUi(), log: (m) => this.log(m) }) : null;
+    });
+  }
+
+  private deleteVoice(): void {
+    const had = this.s.voice.prints.remove(this.deviceId);
+    this.log(`voice: voiceprint ${had ? 'deleted' : 'was not stored'}`);
+    this.result(had ? 'VOICE DELETED' : 'NO VOICE STORED', ['who spoke comes from the words again', 'menu > My voice to teach it']);
+  }
+
   /* ------------------------------ Telegram + views ------------------------------ */
 
   async onTelegram(m: InboxMessage): Promise<void> {
@@ -782,6 +942,7 @@ export class Wearer {
   }
 
   dispose(): void {
+    this.voice?.cancel('closed');
     for (const t of this.timers) clearInterval(t);
     if (this.viewTimer) clearInterval(this.viewTimer);
     void this.pipeline?.stop();

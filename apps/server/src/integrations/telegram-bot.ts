@@ -203,7 +203,7 @@ export class TelegramBot {
           '/book - your positions',
           '/last - the last recap',
           '/mute 30 - quiet cues for 30 min',
-          '/forget - delete stored recaps',
+          '/forget - delete stored recaps (/forget voice: your voiceprint, /forget all: both)',
         ].join('\n'),
       );
       return;

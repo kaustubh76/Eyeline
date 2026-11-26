@@ -20,6 +20,7 @@ const ui = {
   book: $<HTMLButtonElement>('book'),
   inbox: $<HTMLButtonElement>('inbox'),
   demo: $<HTMLButtonElement>('demo'),
+  voice: $<HTMLButtonElement>('voice'),
   keys: $('keys'),
   link: $('link'),
   session: $('session'),
@@ -97,14 +98,15 @@ async function boot(): Promise<void> {
   let session: 'idle' | 'live' | 'wrapping' = 'idle';
   const setButtons = () => {
     for (const b of [ui.toggle, ui.brief, ui.book, ui.inbox]) b.disabled = !paired;
+    ui.voice.disabled = !paired || session !== 'idle';
     ui.demo.disabled = !paired || session !== 'idle';
     ui.toggle.textContent = session === 'live' ? 'End conversation' : 'Start conversation';
   };
-  const addTranscript = (speaker: string, text: string, final: boolean) => {
+  const addTranscript = (speaker: string, text: string, final: boolean, label?: string) => {
     const last = ui.transcript.firstElementChild as HTMLLIElement | null;
     const li = last?.classList.contains('interim') ? last : document.createElement('li');
     li.className = final ? '' : 'interim';
-    li.replaceChildren(Object.assign(document.createElement('b'), { textContent: speaker === 'self' ? 'You' : speaker === 'other' ? 'Them' : '•' }), document.createTextNode(text));
+    li.replaceChildren(Object.assign(document.createElement('b'), { textContent: label ?? (speaker === 'self' ? 'You' : speaker === 'other' ? 'Them' : '•') }), document.createTextNode(text));
     if (li !== last) ui.transcript.prepend(li);
     while (ui.transcript.children.length > 12) ui.transcript.lastElementChild?.remove();
   };
@@ -128,7 +130,7 @@ async function boot(): Promise<void> {
         setButtons();
         break;
       case 'transcript':
-        addTranscript(m.speaker, m.text, m.final);
+        addTranscript(m.speaker, m.text, m.final, m.label);
         break;
       case 'error':
         ui.note.textContent = m.text;
@@ -208,6 +210,7 @@ async function boot(): Promise<void> {
   ui.book.onclick = () => send({ t: 'view', name: 'book' });
   ui.inbox.onclick = () => send({ t: 'view', name: 'inbox' });
   ui.demo.onclick = () => send({ t: 'demo', speed: Number(params.get('speed')) || 1, autotap: params.has('autotap') });
+  ui.voice.onclick = () => send({ t: 'menu', item: 'voice' });
   ui.keys.querySelectorAll<HTMLButtonElement>('button').forEach((b) => {
     const g = b.dataset['g'] as Gesture;
     if (g === 'long_press') {

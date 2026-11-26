@@ -16,7 +16,7 @@
     },
     {
       "name": "g2-microphone",
-      "desc": "Listens only during a conversation you start, or while you hold to dictate a reply. Audio is never stored."
+      "desc": "Listens only during a conversation you start, while you hold to dictate a reply, or while you teach it your voice (kept as numbers on your server, never audio). Audio is never stored."
     }
   ],
   "supported_languages": [

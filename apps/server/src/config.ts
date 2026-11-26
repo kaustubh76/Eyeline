@@ -30,6 +30,20 @@ export function loadConfig() {
     dataDir: env('DATA_DIR'),
     /** Public https origin (tunnel) - printed for QR codes and used when packing. */
     publicUrl: env('EYELINE_PUBLIC_URL'),
+    /** Downloaded speech and voice models. Default <root>/.data/models, whatever DATA_DIR is. */
+    modelsDir: env('MODELS_DIR'),
+
+    /**
+     * Voice separation: tells the wearer's voice from others' with a local
+     * speaker model (WeSpeaker ResNet34, CC-BY-4.0), once the wearer taught it
+     * their voice (glasses menu > My voice). VOICE_ID=0 turns it off.
+     */
+    voice: {
+      enabled: flag('VOICE_ID', true),
+      model: env('VOICE_MODEL') ?? 'onnx-community/wespeaker-voxceleb-resnet34-LM',
+      /** int8: same separation as fp32 on our evaluation, 4x smaller and 2-3x faster. */
+      dtype: env('VOICE_DTYPE') ?? 'int8',
+    },
 
     stt: {
       deepgramKey: env('DEEPGRAM_API_KEY'),

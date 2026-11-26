@@ -1,6 +1,6 @@
 import { join } from 'node:path';
 import WebSocket from 'ws';
-import { ASSETS, ChunkedStt, DeepgramStt, FallbackStt, sttKeyterms, type SttEngine, type Transcriber, type WsCtor } from '@eyeline/conversation-kit';
+import { ASSETS, ChunkedStt, DeepgramStt, FallbackStt, sttKeyterms, type SpeakerEmbedder, type SttEngine, type Transcriber, type WsCtor } from '@eyeline/conversation-kit';
 import type { Config } from './config.js';
 import { loadRecaps, Nudges } from './delivery.js';
 import { BinanceFutures, TESTNET_CANDIDATES } from './exchange/binance.js';
@@ -15,11 +15,13 @@ import { Notion, NotesSource } from './integrations/notion.js';
 import { TelegramBot } from './integrations/telegram-bot.js';
 import { Inbox } from './integrations/telegram-inbox.js';
 import { TelegramUser } from './integrations/telegram-user.js';
+import { localSpeakerModel, voiceModelStatus } from './integrations/voice-model.js';
 import { localWhisper } from './integrations/whisper.js';
 import { MarketChain } from './market/chain.js';
 import { buildSources, SnapshotSource, TestnetSource } from './market/sources.js';
 import type { Recap } from './recap.js';
 import { Store } from './store.js';
+import { VoicePrints } from './voice-store.js';
 
 export interface Services {
   config: Config;
@@ -42,9 +44,22 @@ export interface Services {
   recaps: Recap[];
   makeStt: (extraTerms?: string[]) => Promise<SttEngine | null>;
   sttName: () => string;
+  /** Voice separation: the local speaker model (loaded on first use) and the stored voiceprints. */
+  voice: VoiceService;
   log: (m: string) => void;
   /** Resolves when background setup (exchange detect, Whisper load, Telegram login) settled. */
   ready: Promise<void>;
+}
+
+export interface VoiceService {
+  enabled: boolean;
+  /** `<model>@<dtype>`: a voiceprint made by another model is ignored. */
+  modelId: string;
+  prints: VoicePrints;
+  /** The speaker model, loaded once on first use; null when off or unavailable. */
+  load(): Promise<SpeakerEmbedder | null>;
+  /** One line for /health and the doctor. */
+  status(): string;
 }
 
 const COIN_WORDS = ASSETS.flatMap((a) => [...a.aliases, ...(a.ambiguous ?? [])]).filter((w) => w.length > 3);
@@ -52,6 +67,8 @@ const COIN_WORDS = ASSETS.flatMap((a) => [...a.aliases, ...(a.ambiguous ?? [])])
 export async function buildServices(config: Config, rootDir: string, log: (m: string) => void = console.log): Promise<Services> {
   const dataDir = join(rootDir, 'data');
   const store = new Store(config.dataDir ?? join(rootDir, '.data'));
+  // Models are big and the same for every data dir (tests and e2e runs use temporary ones).
+  const modelsDir = config.modelsDir ?? join(rootDir, '.data', 'models');
 
   /* market data: real venues first, synthetic fallbacks clearly marked */
   const sources = config.market.offline ? [] : buildSources(config.market.sources, { timeoutMs: config.market.timeoutMs });
@@ -89,7 +106,7 @@ export async function buildServices(config: Config, rootDir: string, log: (m: st
     sttName = label;
     // Local Whisper as a standby: loaded only the first time Deepgram can't start, then shared.
     let standby: Promise<Transcriber | null> | null = null;
-    const loadStandby = () => (standby ??= localWhisper(config.stt.whisperModel, join(store.dir, 'models'), log));
+    const loadStandby = () => (standby ??= localWhisper(config.stt.whisperModel, modelsDir, log));
     makeStt = async (extra = []) => {
       const deepgram = new DeepgramStt({
         apiKey: key,
@@ -124,7 +141,7 @@ export async function buildServices(config: Config, rootDir: string, log: (m: st
     makeStt = async (extra = []) => new ChunkedStt({ apiKey: key, prompt: `Crypto conversation. Names: ${extra.join(', ')}. Coins: ${COIN_WORDS.join(', ')}.` });
   } else if (config.stt.whisper) {
     sttName = 'local Whisper (loading)';
-    whisper = localWhisper(config.stt.whisperModel, join(store.dir, 'models'), log).then((t) => {
+    whisper = localWhisper(config.stt.whisperModel, modelsDir, log).then((t) => {
       sttName = t ? 'local Whisper' : 'none';
       return t;
     });
@@ -190,6 +207,32 @@ export async function buildServices(config: Config, rootDir: string, log: (m: st
   // terminal demo never consume or answer an update.
   const nudges = new Nudges(store, bot, market, log);
 
+  /* voice separation: the model loads on first use (a session with a voiceprint, or teaching one) */
+  const { model: voiceModel, dtype: voiceDtype } = config.voice;
+  let speaker: Promise<SpeakerEmbedder | null> | null = null;
+  let speakerState: 'not loaded' | 'loading' | 'ready' | 'unavailable' = 'not loaded';
+  const prints = new VoicePrints(store);
+  const voice: VoiceService = {
+    enabled: config.voice.enabled,
+    modelId: `${voiceModel}@${voiceDtype}`,
+    prints,
+    load: () => {
+      if (!config.voice.enabled) return Promise.resolve(null);
+      speakerState = speakerState === 'not loaded' ? 'loading' : speakerState;
+      return (speaker ??= localSpeakerModel(voiceModel, voiceDtype, modelsDir, log).then((m) => {
+        speakerState = m ? 'ready' : 'unavailable';
+        return m;
+      }));
+    },
+    status: () => {
+      if (!config.voice.enabled) return 'off (VOICE_ID=0)';
+      const n = prints.count();
+      const { runtime, cached } = voiceModelStatus(voiceModel, voiceDtype, modelsDir);
+      const model = !runtime ? 'runtime missing (npm install --include=optional)' : speakerState === 'not loaded' ? (cached ? 'cached' : 'downloads on first use') : speakerState;
+      return `WeSpeaker ResNet34 ${voiceDtype}, local, ${model} | voiceprints: ${n}`;
+    },
+  };
+
   const services: Services = {
     config,
     dataDir,
@@ -212,6 +255,7 @@ export async function buildServices(config: Config, rootDir: string, log: (m: st
     recaps: loadRecaps(store),
     makeStt,
     sttName: () => sttName,
+    voice,
     log,
     ready,
   };
