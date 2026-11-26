@@ -23,8 +23,19 @@ The jury scores usefulness (30%), read & write (25%), execution (20%), display/v
 | 1:30–1:50 | "Long ETH, stop at …" → `▶ OPEN LONG ETH` → tap → `DONE … stop … set` | "Capped size, protective stop placed, and if the stop ever failed the lens would say so." |
 | 1:50–2:15 | A message arrives in the watched Telegram chat mentioning SOL → `TG … ` card with `> In a meeting - back in ~20 min` → **tap** → show it arrive in Telegram desktop, sent as you | "Only what matters breaks through: it mentions a coin I hold. One tap replies as me. No message ever goes to an AI." |
 | 2:15–2:40 | Recap on the lens → tap → `SEND TO @…?` with the message → tap → the DM arrives in the second account; the bot recap with its button in Telegram | "After the meeting: the recap, and my follow-up to him — on Telegram, where crypto actually does business." |
-| 2:40–3:00 | Split: the safety list from the README, `npm test` output, the kit | "Testnet only, enforced in code. Nothing happens without a tap on the exact card you saw. Audio is never stored. 156 tests, and the pipeline is open source." |
+| 2:40–3:00 | Split: the safety list from the README, `npm test` output, the kit | "Testnet only, enforced in code. Nothing happens without a tap on the exact card you saw. Audio is never stored. 188 tests, and the pipeline is open source." |
+
+## Voice separation beat (20 s, with a second person; use it instead of 1:50–2:15 if Telegram isn't set up)
+
+Before recording, once: menu → **My voice** → tap **teach** → read the three lines (about 15 s).
+
+| Shot | What to say |
+|---|---|
+| Menu → **My voice** → tap **test**. You talk: `YOU .8x`. Your friend talks: `NOT YOU .1x` | "EYELINE learned my voice in fifteen seconds, on my own machine. Only numbers are stored, never audio." |
+| Start a conversation. Your friend: "Honestly, I'll trim half my SOL." → `THEM: TRIM 50% SOL · their trade, nothing to confirm`. You: "I'll trim half my SOL." → `▶ TRIM 50% SOL? · reduce-only \| your voice` | "Same sentence, different person. The glasses don't know who's talking — EYELINE does, and only my voice can ever put a trade on my lens." |
+
+For a voice segment with Local Whisper instead of Deepgram (no credits): start the server with `DEEPGRAM_API_KEY= npm run dev:server`.
 
 ## Optional live segment (instead of 0:25–1:05)
 
-Start a real conversation (**Start conversation**) and speak: "Are you still long Solana?" … "I'll trim half my SOL into this bounce." Local Whisper transcribes on your Mac (about one second behind you); the simulator has no speaker roles, so EYELINE decides from the grammar who is speaking.
+Start a real conversation (**Start conversation**) and speak: "Are you still long Solana?" … "I'll trim half my SOL into this bounce." Local Whisper transcribes on your Mac (about one second behind you). With your voice taught (above), EYELINE tells your lines from the other person's by voice; without it, it decides from the grammar.

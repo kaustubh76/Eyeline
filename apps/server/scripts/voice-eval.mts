@@ -4,6 +4,7 @@
 //   npm run voice:eval                    # full report (fixtures cached in .tmp/voice-eval)
 //   npm run voice:eval -- --quick         # fewer dialogues
 //   npm run voice:eval -- --stt scripted  # perfect transcripts: isolates the voice from STT errors
+//   npm run voice:eval -- --dialogues-only  # skip the verification part
 //   npm run voice:eval -- --enroll me1.m4a --enroll me2.m4a --enroll me3.m4a --wav talk.m4a
 //                                         # your own recordings: who it thinks said each sentence
 //
@@ -48,6 +49,7 @@ const opt = (k: string) => {
 };
 const opts = (k: string) => args.flatMap((a, i) => (a === `--${k}` && args[i + 1] ? [args[i + 1]!] : []));
 const QUICK = args.includes('--quick');
+const DIALOGUES_ONLY = args.includes('--dialogues-only');
 const STT_MODE = opt('stt') ?? 'whisper';
 const DIR = join(root, '.tmp', 'voice-eval');
 const MODELS = process.env['MODELS_DIR'] ?? join(root, '.data', 'models');
@@ -240,12 +242,12 @@ for (const v of voices) {
 }
 
 /* ---- 1. verification ---- */
-const CROPS = [1, 1.5, 3];
+const CROPS = DIALOGUES_ONLY ? [] : [1, 1.5, 3];
 type Score = { set: 'A' | 'B'; same: boolean; crop: number; cond: string; sim: number; print: string };
 const scores: Score[] = [];
 const lat: number[] = [];
 console.error('scoring sentences against every print...');
-for (const v of voices) {
+for (const v of DIALOGUES_ONLY ? [] : voices) {
   const set = SET_A.includes(v) ? 'A' : 'B';
   for (const [k, c] of testClips.get(v)!.entries()) {
     if (k % (QUICK ? 4 : 2) !== 0) continue; // half the sentences (a quarter with --quick)
@@ -271,6 +273,7 @@ for (const v of voices) {
     }
   }
 }
+if (!DIALOGUES_ONLY) {
 out('## 1. Same voice or not (verification)');
 out();
 out('Each voice taught with the three lens lines; scored on other sentences, 1-3 s of speech, clean / 10 dB noise / far (−12 dB, echo, 20 dB noise) / AAC.');
@@ -315,6 +318,7 @@ out(`Fitted for ≤1% errors either way (≥1.5 s): on set A accept ≥ ${fmt(fa
 out();
 out(`Scoring time, 3 s of speech: p50 ${fmt(pct(lat, 0.5), 0)} ms, p95 ${fmt(pct(lat, 0.95), 0)} ms (int8, 2 threads).`);
 out();
+}
 
 /* ---- 2. dialogues ---- */
 const SOL: Position = { symbol: 'SOL', side: 'long', size: 12, entry: 66.15, mark: 68.99, leverage: 3, liqPrice: 44.8, pnlPct: 12.9 };
@@ -341,10 +345,10 @@ if (STT_MODE === 'whisper' && !whisper) {
 }
 const pairs = [SET_A, SET_B].flatMap((set) => set.flatMap((w) => set.filter((o) => o !== w).map((o) => [w, o] as const)));
 const picked = QUICK ? pairs.filter((_, i) => i % 3 === 0) : pairs;
-type Tally = { wrongTrade: number; yourTrades: number; yourTradesOffered: number; segs: number; right: number; wrong: number; unsure: number };
+type Tally = { wrongTrade: number; yourTrades: number; yourTradesOffered: number; segs: number; right: number; wrong: number; unsure: number; merged: number };
 const tally = { voice: blank(), grammar: blank() };
 function blank(): Tally {
-  return { wrongTrade: 0, yourTrades: 0, yourTradesOffered: 0, segs: 0, right: 0, wrong: 0, unsure: 0 };
+  return { wrongTrade: 0, yourTrades: 0, yourTradesOffered: 0, segs: 0, right: 0, wrong: 0, unsure: 0, merged: 0 };
 }
 console.error(`dialogues: ${picked.length} pairs through ${STT_MODE === 'whisper' ? 'local Whisper' : 'perfect transcripts'}...`);
 for (const [di, [W, O]] of picked.entries()) {
@@ -419,12 +423,22 @@ for (const [di, [W, O]] of picked.entries()) {
       else if (s.speaker === want) T.right++;
       else T.wrong++;
     }
+    // A transcript sentence can hold several turns (the STT merged a quick turn change):
+    // a trade card is yours if its sentence holds one of your trade lines, and wrong only
+    // if it holds nothing but the other person's.
+    const isTradeLine = (tu: (typeof turns)[number]) => /trim half|going long/.test(tu.text);
+    const covered = (seg: { startMs: number; endMs: number }) =>
+      turns.filter((tu) => Math.min(seg.endMs, tu.end) - Math.max(seg.startMs, tu.start) >= 0.5 * (tu.end - tu.start));
     const trades = produced.filter((x) => x.card.actions.some((a) => isExecuting(a.intent)));
-    for (const x of trades) if (owner(x.seg)?.who === 'O') T.wrongTrade++;
-    for (const tu of turns.filter((x) => x.who === 'W' && /trim half|going long/.test(x.text))) {
-      T.yourTrades++;
-      if (trades.some((x) => owner(x.seg) === tu)) T.yourTradesOffered++;
+    for (const x of trades) {
+      const inside = covered(x.seg).filter(isTradeLine);
+      if (inside.length > 0 && inside.every((tu) => tu.who === 'O')) T.wrongTrade++;
     }
+    for (const tu of turns.filter((x) => x.who === 'W' && isTradeLine(x))) {
+      T.yourTrades++;
+      if (trades.some((x) => covered(x.seg).includes(tu))) T.yourTradesOffered++;
+    }
+    T.merged += segs.filter((sg) => new Set(covered(sg).map((tu) => tu.who)).size > 1).length;
   }
   console.error(`  ${di + 1}/${picked.length} ${W} + ${O}`);
 }
@@ -439,7 +453,9 @@ for (const mode of ['grammar', 'voice'] as const) {
   out(`| ${mode === 'voice' ? 'with voice separation' : 'grammar only (before)'} | ${T.wrongTrade} | ${T.yourTradesOffered} of ${T.yourTrades} | ${T.right} / ${T.wrong} / ${T.unsure} of ${T.segs} |`);
 }
 out();
-writeFileSync(join(DIR, 'report.md'), `${lines.join('\n')}\n`);
+out(`${tally.voice.merged} of ${tally.voice.segs} transcript sentences held both voices (the STT merged a quick turn change); voice separation leaves those to the grammar ("mixed").`);
+out();
+writeFileSync(join(DIR, `report${DIALOGUES_ONLY ? `-dialogues-${STT_MODE}` : ''}.md`), `${lines.join('\n')}\n`);
 console.error(`\nreport: ${join(DIR, 'report.md')}`);
 
 /* ------------------------------ your own recordings ------------------------------ */
