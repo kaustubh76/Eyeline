@@ -383,7 +383,10 @@ for (const [di, [W, O]] of picked.entries()) {
   } else segs = turns.map((x) => ({ text: x.text, startMs: x.start, endMs: x.end }));
 
   for (const mode of ['voice', 'grammar'] as const) {
-    const stt = new ScriptedStt();
+    // With voice separation and a chunked STT, the pipeline's own STT runs live, so it can cut
+    // an utterance where the voice changes; without, Whisper's sentences above are replayed.
+    const liveStt = whisper && mode === 'voice';
+    const stt = liveStt ? new ChunkedStt({ transcribe: whisper! }) : new ScriptedStt();
     const track = mode === 'voice' ? new VoiceTrack({ embedder: model, print: prints.get(W)! }) : null;
     const produced: { seg: TranscriptSegment; card: Card }[] = [];
     const p = new ConversationPipeline({ providers, stt, clock: 'manual', canExecute: true, voice: track });
@@ -395,11 +398,19 @@ for (const [di, [W, O]] of picked.entries()) {
     };
     const attributed: TranscriptSegment[] = [];
     await p.start();
-    for (let i = 0; i < pcm.length; i += 3200) p.push(pcm.subarray(i, i + 3200), 'unknown');
-    // Live, speech is scored as it is spoken, well before its transcript arrives; replaying a
-    // whole dialogue at once would queue it all, so let the track catch up first (latency is measured above).
-    await track?.settle(0, Infinity, 120_000);
-    for (const s of segs) stt.say(s.text, s.startMs, s.endMs);
+    if (liveStt) {
+      // twice real time: the voice track keeps up as it would live (scoring is several times faster than speech)
+      for (let i = 0, f = 0; i < pcm.length; i += 3200, f++) {
+        p.push(pcm.subarray(i, i + 3200), 'unknown');
+        if (f % 2 === 1) await new Promise((r) => setTimeout(r, 100));
+      }
+    } else {
+      for (let i = 0; i < pcm.length; i += 3200) p.push(pcm.subarray(i, i + 3200), 'unknown');
+      // Live, speech is scored as it is spoken, well before its transcript arrives; replaying a
+      // whole dialogue at once would queue it all, so let the track catch up first (latency is measured above).
+      await track?.settle(0, Infinity, 120_000);
+      for (const s of segs) (stt as ScriptedStt).say(s.text, s.startMs, s.endMs);
+    }
     await p.drain();
     await p.stop();
     for (const x of p.engine.ledger.transcript) attributed.push(x);
@@ -438,7 +449,7 @@ for (const [di, [W, O]] of picked.entries()) {
       T.yourTrades++;
       if (trades.some((x) => covered(x.seg).includes(tu))) T.yourTradesOffered++;
     }
-    T.merged += segs.filter((sg) => new Set(covered(sg).map((tu) => tu.who)).size > 1).length;
+    T.merged += attributed.filter((sg) => new Set(covered(sg).map((tu) => tu.who)).size > 1).length;
   }
   console.error(`  ${di + 1}/${picked.length} ${W} + ${O}`);
 }
@@ -453,7 +464,7 @@ for (const mode of ['grammar', 'voice'] as const) {
   out(`| ${mode === 'voice' ? 'with voice separation' : 'grammar only (before)'} | ${T.wrongTrade} | ${T.yourTradesOffered} of ${T.yourTrades} | ${T.right} / ${T.wrong} / ${T.unsure} of ${T.segs} |`);
 }
 out();
-out(`${tally.voice.merged} of ${tally.voice.segs} transcript sentences held both voices (the STT merged a quick turn change); voice separation leaves those to the grammar ("mixed").`);
+out(`Sentences holding both voices (a quick turn change the STT merged): ${tally.grammar.merged} of ${tally.grammar.segs} as transcribed; ${tally.voice.merged} of ${tally.voice.segs} once the utterance is cut where the voice changes. Those left are judged "mixed" and go to the grammar.`);
 out();
 writeFileSync(join(DIR, `report${DIALOGUES_ONLY ? `-dialogues-${STT_MODE}` : ''}.md`), `${lines.join('\n')}\n`);
 console.error(`\nreport: ${join(DIR, 'report.md')}`);

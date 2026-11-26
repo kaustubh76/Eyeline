@@ -327,6 +327,31 @@ export class VoiceTrack {
     return { verdict: 'gray', sim, speechMs: total };
   }
 
+  /**
+   * Where the voice changes between `startMs` and `endMs`: one point in each
+   * pause between a stretch that is clearly the wearer and one that is clearly
+   * someone else (both at least `mixedMs` of speech). A speech-to-text engine
+   * cuts its utterance there, so a quick turn change becomes two sentences
+   * with one voice each instead of one "mixed" sentence. Waits at most `ms`
+   * for the speech to be scored; returns [] when unsure.
+   */
+  async splitPoints(startMs: number, endMs: number, ms: number = VOICE.settleMs): Promise<number[]> {
+    await this.settle(startMs, endMs, ms);
+    const labelled = this.chunks
+      .filter((k) => k.done && (k.label === 'self' || k.label === 'other') && k.speechMs >= VOICE.mixedMs && k.endMs > startMs && k.startMs < endMs)
+      .sort((a, b) => a.startMs - b.startMs);
+    const cuts: number[] = [];
+    for (let i = 1; i < labelled.length; i++) {
+      const a = labelled[i - 1]!;
+      const b = labelled[i]!;
+      if (a.label === b.label) continue;
+      const at = Math.round((a.endMs + b.startMs) / 2);
+      // keep both sides worth transcribing
+      if (at - startMs >= 500 && endMs - at >= 500) cuts.push(at);
+    }
+    return cuts;
+  }
+
   /** End of the conversation: drop everything, including audio not yet scored. */
   clear(): void {
     this.closed = true;

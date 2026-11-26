@@ -38,6 +38,15 @@ export class ConversationPipeline {
 
   constructor(private readonly o: PipelineOptions) {
     this.engine = new CueEngine({ ...o, now: () => this.nowMs });
+    // An engine that transcribes whole utterances cuts them where the voice changes,
+    // so a quick turn change gives one sentence per voice (bounded wait, never blocks).
+    const track = o.voice;
+    if (track) {
+      o.stt.setSplitter?.((startMs, endMs) => {
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        return Promise.race([track.splitPoints(startMs, endMs), new Promise<number[]>((r) => (timer = setTimeout(() => r([]), VOICE.settleMs + 200)))]).finally(() => clearTimeout(timer));
+      });
+    }
     this.unsub = o.stt.onSegment((seg) => {
       // the G2 role over the sentence, read now: the timeline only keeps recent audio
       const g2 = seg.speaker !== 'unknown' ? seg.speaker : this.timeline.majority(seg.startMs, seg.endMs);
@@ -147,6 +156,7 @@ export class ConversationPipeline {
     await this.o.stt.stop();
     await this.drain();
     this.unsub();
+    this.o.stt.setSplitter?.(null);
     this.o.voice?.clear(); // voices other than the wearer's are never kept past the conversation
   }
 }

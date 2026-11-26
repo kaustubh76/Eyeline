@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { ConversationPipeline } from '../src/pipeline.js';
-import { ScriptedStt } from '../src/stt.js';
+import { ChunkedStt, ScriptedStt, slicePcm } from '../src/stt.js';
 import { isExecuting, type Card, type ContextProviders, type Position, type SpeakerRole, type TranscriptSegment } from '../src/types.js';
 import { checkLine, cosine, enrollStats, l2normalize, VOICE, voiceLabel, VoiceTrack, type ScoredChunk, type SpeakerEmbedder, type Voiceprint, type VoiceVerdict } from '../src/voice.js';
 
@@ -18,6 +18,15 @@ function tone(hz: number, ms: number, amp = 0.3): Uint8Array {
   return b;
 }
 const silence = (ms: number) => new Uint8Array(Math.round((16_000 * ms) / 1000) * 2);
+
+/** Dominant pitch of a synthetic voice, from zero crossings (silence dilutes it). */
+function pitchHz(pcm: Uint8Array): number {
+  const n = Math.floor(pcm.byteLength / 2);
+  const v = new DataView(pcm.buffer, pcm.byteOffset, n * 2);
+  let crossings = 0;
+  for (let i = 1; i < n; i++) if (v.getInt16((i - 1) * 2, true) < 0 !== v.getInt16(i * 2, true) < 0) crossings++;
+  return crossings / 2 / (n / 16_000);
+}
 
 /**
  * A fake speaker model: the pitch (from zero crossings) becomes an angle, so
@@ -337,4 +346,70 @@ describe('ConversationPipeline + voice', () => {
     }
     expect(checked).toBe(75);
   });
+});
+
+describe('quick turn changes: one sentence per voice', () => {
+  const join = (...parts: Uint8Array[]) => {
+    const out = new Uint8Array(parts.reduce((a, b) => a + b.byteLength, 0));
+    let o = 0;
+    for (const p of parts) (out.set(p, o), (o += p.byteLength));
+    return out;
+  };
+  /** A fake transcriber that "hears" each voice say its own line. */
+  const hears = (low: string, high: string) => async (pcm: Uint8Array) => (pitchHz(pcm) < 250 ? low : high);
+  const THEIRS = "Honestly, I'll trim half my SOL";
+  const MINE = "I'll trim half my SOL";
+  /** They speak, a 400 ms pause (one utterance for a 600 ms endpoint), you answer. */
+  const quickTurn = () => join(tone(OTHER_HZ, 1500), silence(400), tone(WEARER_HZ, 1500), silence(1000));
+
+  it('slicePcm cuts on the audio clock and keeps each part on it', () => {
+    const pcm = new Uint8Array(32_000 * 2); // 2 s
+    const parts = slicePcm(pcm, 1000, 3000, [1700, 99_999, 500]);
+    expect(parts.map((p) => [p.startMs, p.endMs, p.pcm.byteLength])).toEqual([
+      [1000, 1700, 700 * 32],
+      [1700, 3000, 1300 * 32],
+    ]);
+  });
+
+  it('a chunked STT cuts the utterance where the voice changes: their trade and your trim, apart', async () => {
+    const track = new VoiceTrack({ embedder: pitchEmbedder(), print: await printOf(WEARER_HZ) });
+    const stt = new ChunkedStt({ transcribe: hears(MINE, THEIRS) });
+    const transcripts: TranscriptSegment[] = [];
+    const shown: Card[] = [];
+    const p = new ConversationPipeline({ providers: providers(), stt, clock: 'manual', canExecute: true, voice: track, onTranscript: (x) => transcripts.push(x) });
+    p.engine.onCard((c) => c && shown.push(c));
+    await p.start();
+    feed((pcm) => p.push(pcm, 'unknown'), quickTurn(), 0);
+    await p.stop();
+    expect(transcripts.map((t) => [t.text, t.speaker, t.attribution?.by])).toEqual([
+      [THEIRS, 'other', 'voice'],
+      [MINE, 'self', 'voice'],
+    ]);
+    expect(transcripts[0]!.endMs).toBe(transcripts[1]!.startMs);
+    expect(trades(shown).map((c) => c.title)).toEqual(['TRIM 50% SOL?']);
+    expect(shown.some((c) => c.title === 'THEM: TRIM 50% SOL')).toBe(true);
+  });
+
+  it('without a voiceprint the utterance stays whole, as before', async () => {
+    const texts: string[] = [];
+    const stt = new ChunkedStt({ transcribe: async (pcm) => (texts.push(`${Math.round(pcm.byteLength / 32)} ms`), MINE) });
+    const p = new ConversationPipeline({ providers: providers(), stt, clock: 'manual', canExecute: true });
+    await p.start();
+    feed((pcm) => p.push(pcm, 'unknown'), quickTurn(), 0);
+    await p.stop();
+    expect(texts).toHaveLength(1);
+  });
+
+  it('a slow voice model never holds up the transcript: no split, one sentence', async () => {
+    const track = new VoiceTrack({ embedder: pitchEmbedder({ delayMs: 3000 }), print: await printOf(WEARER_HZ) });
+    const stt = new ChunkedStt({ transcribe: hears(MINE, THEIRS) });
+    const finals: TranscriptSegment[] = [];
+    const p = new ConversationPipeline({ providers: providers(), stt, clock: 'manual', canExecute: true, voice: track, onTranscript: (x) => x.isFinal && finals.push(x) });
+    await p.start();
+    const t0 = Date.now();
+    feed((pcm) => p.push(pcm, 'unknown'), quickTurn(), 0);
+    await p.stop();
+    expect(finals).toHaveLength(1);
+    expect(Date.now() - t0).toBeLessThan(2 * VOICE.settleMs + 1500);
+  }, 10_000);
 });

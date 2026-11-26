@@ -4,6 +4,12 @@ import type { PcmFrame, TranscriptSegment } from './types.js';
 export type SegmentListener = (seg: TranscriptSegment) => void;
 
 /**
+ * Where to cut an utterance (audio-clock ms) before it is transcribed: the
+ * points where the voice changes, so a quick turn change becomes two sentences.
+ */
+export type Splitter = (startMs: number, endMs: number) => Promise<number[]>;
+
+/**
  * Speech-to-text engine. Engines report times on the *audio clock* (ms of
  * audio pushed since start), the same clock the RoleTimeline uses, so speaker
  * attribution lines up exactly. Interim segments (`isFinal: false`) are for
@@ -16,6 +22,8 @@ export interface SttEngine {
   flush?(): void;
   stop(): Promise<void>;
   onSegment(l: SegmentListener): () => void;
+  /** Engines that transcribe whole utterances can cut them at voice changes first. */
+  setSplitter?(split: Splitter | null): void;
 }
 
 abstract class BaseStt implements SttEngine {
@@ -340,6 +348,7 @@ export interface ChunkedSttOptions extends Partial<OpenAiTranscriberOptions> {
  */
 export class ChunkedStt extends BaseStt {
   private vad: Vad;
+  private splitter: Splitter | null = null;
   private buf: Uint8Array[] = [];
   private startMs = 0;
   private clockMs = 0;
@@ -355,6 +364,10 @@ export class ChunkedStt extends BaseStt {
   }
 
   async start(): Promise<void> {}
+
+  setSplitter(split: Splitter | null): void {
+    this.splitter = split;
+  }
 
   push(frame: PcmFrame): void {
     const dur = pcmDurationMs(frame.pcm.byteLength);
@@ -383,10 +396,16 @@ export class ChunkedStt extends BaseStt {
     this.buf = [];
     this.startMs = this.clockMs;
     if (audio.byteLength < 6400) return; // < 200 ms: noise
+    const split = this.splitter;
     this.chain = this.chain
       .then(async () => {
-        const text = await this.transcribe(audio, { startMs, endMs });
-        if (text) this.emit({ text, isFinal: true, startMs, endMs });
+        // one sentence per voice: cut where the speaker changed, then transcribe each part
+        const cuts = split ? await split(startMs, endMs).catch(() => [] as number[]) : [];
+        for (const part of slicePcm(audio, startMs, endMs, cuts)) {
+          if (part.pcm.byteLength < 6400) continue;
+          const text = await this.transcribe(part.pcm, { startMs: part.startMs, endMs: part.endMs });
+          if (text) this.emit({ text, isFinal: true, startMs: part.startMs, endMs: part.endMs });
+        }
       })
       .catch(() => undefined);
   }
@@ -395,6 +414,22 @@ export class ChunkedStt extends BaseStt {
     this.flush();
     await this.chain;
   }
+}
+
+/**
+ * Cut 16 kHz s16le audio that starts at `startMs` on the audio clock at the
+ * given times; each part keeps its own times.
+ */
+export function slicePcm(pcm: Uint8Array, startMs: number, endMs: number, cuts: number[]): { pcm: Uint8Array; startMs: number; endMs: number }[] {
+  const at = (t: number) => Math.min(pcm.byteLength, Math.max(0, Math.round(((t - startMs) * 32) / 2) * 2)); // 32 bytes per ms
+  const points = [...new Set(cuts)].filter((c) => c > startMs && c < endMs).sort((a, b) => a - b);
+  const out: { pcm: Uint8Array; startMs: number; endMs: number }[] = [];
+  let from = startMs;
+  for (const to of [...points, endMs]) {
+    out.push({ pcm: pcm.subarray(at(from), to === endMs ? pcm.byteLength : at(to)), startMs: from, endMs: to });
+    from = to;
+  }
+  return out;
 }
 
 /* ------------------------------ Scripted (tests / demo replay) ------------------------------ */
@@ -418,6 +453,7 @@ export class FallbackStt implements SttEngine {
   private readonly listeners = new Set<SegmentListener>();
   private detach: () => void;
   private early: PcmFrame[] | null = [];
+  private splitter: Splitter | null = null;
   /** Why the primary was abandoned, or null while it is in use. */
   reason: string | null = null;
 
@@ -445,6 +481,7 @@ export class FallbackStt implements SttEngine {
       this.detach();
       await this.o.primary.stop().catch(() => undefined);
       const next = await this.o.fallback();
+      next.setSplitter?.(this.splitter);
       this.detach = this.forward(next);
       this.active = next;
       this.o.onFallback?.(this.reason);
@@ -462,6 +499,11 @@ export class FallbackStt implements SttEngine {
 
   flush(): void {
     this.active.flush?.();
+  }
+
+  setSplitter(split: Splitter | null): void {
+    this.splitter = split;
+    this.active.setSplitter?.(split);
   }
 
   async stop(): Promise<void> {
