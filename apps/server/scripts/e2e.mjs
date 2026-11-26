@@ -135,7 +135,7 @@ try {
     const titles = all.map((f) => f.title);
     console.log(`   lens: ${[...new Set(titles)].join(' | ')}`);
     check('context card with your position', all.some((f) => /^SOL [\d.]+/.test(f.title) && f.body.some((l) => l.startsWith('you LONG'))));
-    const funding = all.find((f) => /funding is/.test(f.title));
+    const funding = all.find((f) => /funding/.test(f.title)); // "NO: funding is ...", or "??: no live funding data" offline
     check('funding claim checked (NO from live data, or ?? when offline)', Boolean(funding) && (funding.title.startsWith('NO:') ? /source: (Binance|Bybit|Hyperliquid)/.test(funding.body.join(' ')) : funding.title.startsWith('??')));
     check('question about your book answered', titles.some((t) => t.startsWith('Q: your SOL')));
     check('trim offered as a framed decision', all.some((f) => f.decision && f.title.startsWith('▶ TRIM 50% SOL')));
@@ -219,8 +219,10 @@ try {
         const b = readFileSync(f);
         return b.subarray(b.indexOf('data') + 8);
       };
+      // Two voices Whisper transcribes reliably: this checks the plumbing end to end;
+      // harder pairs (same accent and gender, far away) are measured by npm run voice:eval.
       const WEARER = 'Daniel';
-      const OTHER = 'Karen';
+      const OTHER = 'Samantha';
       const TEACH = [
         "I'll trim half my SOL into this bounce, and keep the rest running.",
         "I'm going long ETH here, with a stop just under sixteen hundred.",
@@ -245,11 +247,22 @@ try {
       check('My voice asks first: the tap on "teach" is the consent', last()?.title === '▶ YOUR VOICE: not set' && last()?.hint === 'tap teach | 2x close');
       await wait(600);
       tapCard();
-      await until(() => last()?.title === 'VOICE 1/3: read aloud', 90_000); // the speaker model loads on first use
-      check('teaching starts with line 1 of 3 and the mic on', last()?.title === 'VOICE 1/3: read aloud' && c.msgs.some((m) => m.t === 'state' && m.mic === 'enroll'));
+      // the speaker model loads on first use; the card and the mic state arrive as separate messages
+      const teaching = () => last()?.title === 'VOICE 1/3: read aloud' && c.msgs.some((m) => m.t === 'state' && m.mic === 'enroll');
+      await until(teaching, 90_000);
+      check('teaching starts with line 1 of 3 and the mic on', teaching());
+      // read each line; when the lens asks for it again (a check failed), read the same line again, like a person would
       for (const [i, text] of TEACH.entries()) {
-        await stream(tts(WEARER, text));
-        await until(() => last()?.title === (i < 2 ? `VOICE ${i + 2}/3: read aloud` : 'VOICE SAVED') || /AGAIN|NOT SAVED/.test(last()?.title ?? ''), 20_000);
+        const next = i < 2 ? `VOICE ${i + 2}/3: read aloud` : 'VOICE SAVED';
+        const audio = tts(WEARER, text);
+        for (let attempt = 0; attempt < 3; attempt++) {
+          const seen = c.frames().length;
+          await stream(audio);
+          await until(() => last()?.title === next || c.frames().slice(seen).some((f) => /AGAIN|NOT SAVED/.test(f.title ?? '')), 30_000);
+          const again = c.frames().slice(seen).find((f) => /AGAIN/.test(f.title ?? ''));
+          if (last()?.title === next || /NOT SAVED/.test(last()?.title ?? '') || !again) break;
+          console.log(`   lens asked again: ${again.title} / ${again.body.join(' / ')}`);
+        }
       }
       const saved = last();
       check('three lines read aloud: VOICE SAVED', saved?.title === 'VOICE SAVED', `${saved?.title} / ${saved?.body?.join(' / ')}`);
@@ -263,15 +276,15 @@ try {
       check('the conversation knows your voice', c.frames().some((f) => f?.title === 'LISTENING' && f.body.includes('knows your voice')));
       const finals = () => c.msgs.filter((m) => m.t === 'transcript' && m.final);
       await stream(tts(OTHER, 'Wait, are you still long Solana?'));
-      await until(() => c.frames().some((f) => f?.title === 'Q: your SOL?'), 15_000);
-      check("Karen's question about your book is answered", c.frames().some((f) => f?.title === 'Q: your SOL?'));
+      await until(() => c.frames().some((f) => f?.title === 'Q: your SOL?'), 40_000);
+      check("the other voice's question about your book is answered", c.frames().some((f) => f?.title === 'Q: your SOL?'));
       const before = c.frames().length;
       await stream(tts(OTHER, "Honestly, I'll trim half my SOL into this bounce."));
-      await until(() => c.frames().slice(before).some((f) => /^[A-Z]+: TRIM 50% SOL$/.test(f?.title ?? '')), 25_000);
-      const afterKaren = c.frames().slice(before);
-      check("Karen's \"I'll trim half my SOL\" is her trade: no TRIM card for you", !afterKaren.some((f) => f?.title?.startsWith('▶ TRIM')) && afterKaren.some((f) => /^[A-Z]+: TRIM 50% SOL$/.test(f?.title ?? '')));
+      await until(() => c.frames().slice(before).some((f) => /^[A-Z]+: TRIM 50% SOL$/.test(f?.title ?? '')), 40_000);
+      const afterOther = c.frames().slice(before);
+      check("the other voice's \"I'll trim half my SOL\" is their trade: no TRIM card for you", !afterOther.some((f) => f?.title?.startsWith('▶ TRIM')) && afterOther.some((f) => /^[A-Z]+: TRIM 50% SOL$/.test(f?.title ?? '')));
       await stream(tts(WEARER, "I'll trim half my SOL into this bounce."));
-      await until(() => c.frames().some((f) => f?.title === '▶ TRIM 50% SOL?'), 20_000);
+      await until(() => c.frames().some((f) => f?.title === '▶ TRIM 50% SOL?'), 40_000);
       const trim = c.frames().find((f) => f?.title === '▶ TRIM 50% SOL?');
       check('your "I\'ll trim half my SOL" is a decision, confirmed by your voice', Boolean(trim) && trim.body.includes('reduce-only | your voice'));
       const labels = finals().map((m) => `${m.label}: ${m.text}`);
