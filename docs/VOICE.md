@@ -20,7 +20,8 @@ The glasses don't say who is talking. G2's `speakerRole` is documented as an *"A
    Three failures store nothing.
 2. **The voiceprint** is the average of three 256-number vectors from a local speaker model: WeSpeaker ResNet34, the embedding model pyannote uses, run in int8 through transformers.js, the same runtime as local Whisper. It comes with personal thresholds from leave-one-out on your three lines.
 3. **During a conversation** a voice track cuts the audio into chunks at short pauses (at most 3 s) and scores each chunk against your voiceprint in the background. By the time a sentence's transcript arrives, its chunks are usually scored already, so attribution adds no delay. A sentence waits at most 0.8 s for its verdict.
-4. **Each sentence gets a verdict:**
+4. **Quick turn changes.** A speech-to-text engine that transcribes whole utterances (local Whisper) waits 600 ms of silence before it ends one, so "I'll trim half my SOL" … *(400 ms)* … "me too" can arrive as a single sentence. The voice track marks where the voice changes inside the utterance (a pause between a stretch that is clearly you and one that is clearly them), and the utterance is cut there before it is transcribed. Each person's sentence is then transcribed and attributed on its own. Deepgram decides its own sentence boundaries, so a merged sentence there is judged "mixed" and left to the grammar.
+5. **Each sentence gets a verdict:**
    - **you** if the similarity is ≥ 0.60;
    - **them** if it is ≤ 0.40 (or your personal reject threshold);
    - **unsure** in between;
@@ -98,17 +99,20 @@ Scoring 3 s of speech (int8, two threads) takes about 90 ms on an idle Apple-sil
 | grammar only (before) | 48 | 48 of 48 | 0 / 0 / 192 of 192 |
 | with voice separation | 1 | 48 of 48 | 186 / 1 / 5 of 192 |
 
-With **local Whisper's own sentence cuts** instead of perfect transcripts (8 of those dialogues, `npm run voice:eval -- --quick --dialogues-only`):
+With **local Whisper** instead of perfect transcripts (8 of those dialogues, `npm run voice:eval -- --quick --dialogues-only`):
+- Whisper ends an utterance only after 600 ms of silence, so 8 of its 51 sentences held *both* voices: a quick turn change merged into one.
+- With voice separation, each utterance is first cut where the voice changes, and each part is transcribed on its own.
 
 | | trade cards for the other person's lines | your trades offered | sentences right / wrong / left to grammar |
 |---|---|---|---|
 | grammar only (before) | 4 | 11 of 16 | 0 / 0 / 51 of 51 |
-| with voice separation | 3 | 11 of 16 | 43 / 0 / 8 of 51 |
+| with voice separation | 0 | 12 of 16 | 59 / 0 / 0 of 59 |
 
-Whisper's endpointing waits 600 ms of silence, so 8 of its 51 sentences hold *both* voices: a quick turn change merged into one sentence. The voice track sees two voices in those and leaves them to the grammar ("mixed"); the 3 remaining wrong cards are all in such merged sentences. The 5 of your trades not offered are transcription errors ("sole", "E-T-H"), the same with or without voice. Voice separation never mislabelled a sentence here (0 wrong) and never cost you a trade.
+The 4 of your trades not offered are transcription errors ("sole", "E-T-H"), which no speaker attribution can fix.
 
 ### What this does not show
 
 - **Synthesized voices are easier than people.** They are more consistent between sentences, and sometimes two `say` voices share a synthesizer (Eddy and Reed are one voice in two accents, so they are never paired here).
 - **Real rooms and the G2 microphone path** (its own processing and gain) will lower the scores. Teach your voice wearing the glasses, and check it with TEST before a meeting.
-- **The remaining error** is the fast turn change: when one voice starts within ~250 ms of the other stopping, a chunk can hold both. The sentence is then judged "mixed" (left to grammar) or, rarely, given to the wrong voice. That is the single wrong trade card above, out of 48.
+- **The remaining error is the very fast turn change.** When one voice starts within ~250 ms of the other stopping, a scored chunk can hold both. The sentence is then judged "mixed" (left to grammar) or, rarely, given to the wrong voice. That is the single wrong trade card in the 24 dialogues above, out of 48.
+- **The cut at a voice change needs a chunked engine** (local Whisper, OpenAI). With Deepgram, a merged sentence is left to the grammar.
