@@ -1,4 +1,4 @@
-import { callCard, claimCard, contextCard, manageCard, questionCard, withVariant } from './cards.js';
+import { callCard, claimCard, contextCard, manageCard, questionCard, theirTradeCard, withVariant } from './cards.js';
 import { detect } from './detect.js';
 import { followupOwner, resolveSpeaker } from './speaker.js';
 import {
@@ -39,6 +39,8 @@ export interface SessionLedger {
   mentions: Mention[];
   claims: LedgerEntry<{ text: string; topic: string; symbol?: string; check: ClaimCheck }>[];
   calls: LedgerEntry<{ symbol: string; side: Side; price?: number; stop?: number; text: string }>[];
+  /** "I'll trim half my SOL": trims and closes stated in the conversation, by whoever said them. */
+  moves: LedgerEntry<{ symbol: string; op: 'trim' | 'close'; fraction: number; text: string }>[];
   questions: LedgerEntry<{ symbol?: string; text: string }>[];
   followups: LedgerEntry<{ text: string; due?: string; owner: Owner }>[];
   notes: LedgerEntry<{ text: string }>[];
@@ -48,7 +50,7 @@ export interface SessionLedger {
 }
 
 export function emptyLedger(): SessionLedger {
-  return { transcript: [], mentions: [], claims: [], calls: [], questions: [], followups: [], notes: [], intents: [], expired: [] };
+  return { transcript: [], mentions: [], claims: [], calls: [], moves: [], questions: [], followups: [], notes: [], intents: [], expired: [] };
 }
 
 /* ------------------------------ engine ------------------------------ */
@@ -74,6 +76,8 @@ export interface CueEngineOptions {
   venueLabel?: string;
   /** A decision must have been on the lens this long before a tap executes it. */
   minDwellMs?: number;
+  /** The other person's first name, for "RAHUL: TRIM 50% SOL" (default "THEM"). */
+  otherName?: string;
 }
 
 /** What the glasses report about the card the wearer actually saw when tapping. */
@@ -110,7 +114,7 @@ export class CueEngine {
   private mutedUntil = -Infinity;
   private cooldown = new Map<string, number>();
   private listeners = new Set<CardListener>();
-  private readonly o: Required<Omit<CueEngineOptions, 'providers' | 'now' | 'notionals' | 'defaultNotional' | 'venueLabel'>>;
+  private readonly o: Required<Omit<CueEngineOptions, 'providers' | 'now' | 'notionals' | 'defaultNotional' | 'venueLabel' | 'otherName'>>;
 
   constructor(private readonly opts: CueEngineOptions) {
     this.o = {
@@ -146,10 +150,13 @@ export class CueEngine {
     if (!seg.isFinal || seg.text.trim().length === 0) return [];
     this.ledger.transcript.push(seg);
     const cards: Card[] = [];
+    const byVoice = seg.attribution?.by === 'voice';
     for (const raw of detect(seg.text, seg.speaker)) {
       const speaker = resolveSpeaker(raw, seg.speaker);
+      // Trades are gated on the old evidence unless the voice vetoes (see Attribution).
+      const gate = seg.attribution ? resolveSpeaker(raw, seg.attribution.gate) : speaker;
       const d: Detection = raw.kind === 'followup' ? { ...raw, speaker, owner: followupOwner(raw.text, speaker) } : { ...raw, speaker };
-      const card = await this.handle(d, seg.endMs);
+      const card = await this.handle(d, seg.endMs, { gate, byVoice });
       if (card) cards.push(card);
     }
     for (const c of cards) this.enqueue(c);
@@ -157,7 +164,7 @@ export class CueEngine {
     return cards;
   }
 
-  private async handle(d: Detection, tMs: number): Promise<Card | null> {
+  private async handle(d: Detection, tMs: number, who: { gate: SpeakerRole; byVoice: boolean } = { gate: d.speaker, byVoice: false }): Promise<Card | null> {
     const { market, positions, facts, notes } = this.opts.providers;
     const now = this.opts.now();
     switch (d.kind) {
@@ -189,19 +196,21 @@ export class CueEngine {
           speaker: d.speaker,
           item: { symbol: d.symbol, side: d.side, price: d.price ?? quote?.price, stop: d.stop, text: d.text },
         });
-        // Their calls are worth remembering, never worth a button.
-        if (d.speaker !== 'self') return null;
+        // Their calls are worth knowing, never worth a button.
+        if (who.gate !== 'self') return d.speaker === 'other' ? theirTradeCard(d, pos ?? null, now, this.opts.otherName) : null;
         return callCard(d, quote ?? null, pos ?? null, now, {
           canExecute: this.o.canExecute,
           notionals: this.opts.notionals,
           defaultNotional: this.opts.defaultNotional,
           venueLabel: this.opts.venueLabel,
+          byVoice: who.byVoice,
         });
       }
       case 'manage': {
-        if (d.speaker !== 'self') return null;
+        this.ledger.moves.push({ tMs, speaker: d.speaker, item: { symbol: d.symbol, op: d.op, fraction: d.fraction, text: d.text } });
         const pos = (await safe(() => positions?.getPosition(d.symbol))) ?? null;
-        return manageCard(d, pos, now);
+        if (who.gate !== 'self') return d.speaker === 'other' ? theirTradeCard(d, pos, now, this.opts.otherName) : null;
+        return manageCard(d, pos, now, { byVoice: who.byVoice });
       }
       case 'followup': {
         // "Can you send me the deck?" + "I'll send you the deck" is one task.

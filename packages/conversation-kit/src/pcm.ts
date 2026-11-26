@@ -76,9 +76,14 @@ export class Vad {
 
   get threshold(): number {
     if (this.levels.length === 0) return this.minThreshold;
+    return Math.min(this.maxThreshold, Math.max(this.minThreshold, this.floor * this.ratio));
+  }
+
+  /** The room's level: the 10th percentile of recent frame levels (0 before any audio). */
+  get floor(): number {
+    if (this.levels.length === 0) return 0;
     const sorted = [...this.levels].sort((a, b) => a - b);
-    const floor = sorted[Math.floor(sorted.length * 0.1)]!;
-    return Math.min(this.maxThreshold, Math.max(this.minThreshold, floor * this.ratio));
+    return sorted[Math.floor(sorted.length * 0.1)]!;
   }
 
   /** Returns 'start' | 'end' | null transitions for this frame. */

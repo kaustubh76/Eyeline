@@ -122,7 +122,10 @@ export function buildRecap(i: RecapInput): Recap {
   const callLine = (c: SessionLedger['calls'][number]) =>
     `${c.item.side.toUpperCase()} ${c.item.symbol}${c.item.price ? ` @ ${fmtPrice(c.item.price)}` : ''}${c.item.stop ? `, stop ${fmtPrice(c.item.stop)}` : ''}: "${c.item.text}"`;
   const yourCalls = ledger.calls.filter((c) => c.speaker === 'self').map(callLine);
-  const theirCalls = ledger.calls.filter((c) => c.speaker !== 'self').map(callLine);
+  const theirMoves = (ledger.moves ?? [])
+    .filter((m) => m.speaker === 'other')
+    .map((m) => `${m.item.op === 'close' || m.item.fraction >= 1 ? 'CLOSE' : `TRIM ${Math.round(m.item.fraction * 100)}%`} ${m.item.symbol}: "${m.item.text}"`);
+  const theirCalls = [...ledger.calls.filter((c) => c.speaker !== 'self').map(callLine), ...theirMoves];
   const questions = ledger.questions.map((q) => `Asked about your ${q.item.symbol ?? 'book'}: "${q.item.text}"`);
   const followups: RecapFollowup[] = ledger.followups.map((f) => {
     const due = resolveDue(f.item.due, i.startedAt);

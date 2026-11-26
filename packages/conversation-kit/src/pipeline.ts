@@ -2,6 +2,7 @@ import { CueEngine, type CueEngineOptions } from './engine.js';
 import { pcmDurationMs, RoleTimeline } from './pcm.js';
 import type { SttEngine } from './stt.js';
 import type { SpeakerRole, TranscriptSegment } from './types.js';
+import { VOICE, type VoiceTrack } from './voice.js';
 
 export interface PipelineOptions extends Omit<CueEngineOptions, 'now'> {
   stt: SttEngine;
@@ -15,12 +16,15 @@ export interface PipelineOptions extends Omit<CueEngineOptions, 'now'> {
   onTranscript?: (seg: TranscriptSegment) => void;
   /** Final segments spoken while the wearer holds to dictate go here, not to the cue engine. */
   onDictation?: (seg: TranscriptSegment) => void;
+  /** Voice separation against the wearer's voiceprint (absent: G2 role, then grammar). */
+  voice?: VoiceTrack | null;
 }
 
 /**
  * Glue: PCM frames (with G2 speaker roles) -> STT -> speaker attribution ->
  * CueEngine. Attribution runs on the audio clock (ms of audio received), the
- * same clock STT timestamps use.
+ * same clock STT timestamps use. With a voiceprint, the voice track scores the
+ * same audio while it is spoken, and each final sentence takes its verdict.
  */
 export class ConversationPipeline {
   readonly engine: CueEngine;
@@ -35,18 +39,53 @@ export class ConversationPipeline {
   constructor(private readonly o: PipelineOptions) {
     this.engine = new CueEngine({ ...o, now: () => this.nowMs });
     this.unsub = o.stt.onSegment((seg) => {
-      const speaker = seg.speaker !== 'unknown' ? seg.speaker : this.timeline.majority(seg.startMs, seg.endMs);
-      const attributed = { ...seg, speaker };
-      if (attributed.isFinal && this.inHold(attributed)) {
-        o.onDictation?.(attributed);
+      // the G2 role over the sentence, read now: the timeline only keeps recent audio
+      const g2 = seg.speaker !== 'unknown' ? seg.speaker : this.timeline.majority(seg.startMs, seg.endMs);
+      if (!seg.isFinal) {
+        o.onTranscript?.({ ...seg, speaker: g2 });
         return;
       }
-      o.onTranscript?.(attributed);
-      if (attributed.isFinal) {
-        // keep ordering: one segment at a time through the engine
-        this.chain = this.chain.then(() => this.engine.ingest(attributed)).catch(() => undefined);
-      }
+      // the voice verdict is awaited while earlier sentences are still in the engine
+      const attributed = this.attribute(seg, g2);
+      // keep ordering: one segment at a time through the engine
+      this.chain = this.chain
+        .then(async () => {
+          const s = await attributed;
+          if (this.inHold(s)) {
+            o.onDictation?.(s);
+            return;
+          }
+          o.onTranscript?.(s);
+          await this.engine.ingest(s);
+        })
+        .catch(() => undefined);
     });
+  }
+
+  /**
+   * Who said it. A scripted speaker stands. Otherwise a clear voice verdict
+   * labels the sentence; trade cards stay gated on the old evidence (G2 role,
+   * else grammar) unless the voice is clearly someone else's - voice can veto
+   * a trade, never add one. A missing, failing or slow voice track changes nothing.
+   */
+  private async attribute(seg: TranscriptSegment, g2: SpeakerRole): Promise<TranscriptSegment> {
+    if (seg.speaker !== 'unknown') return { ...seg, attribution: { by: 'script', gate: seg.speaker } };
+    const fallback: TranscriptSegment = { ...seg, speaker: g2, attribution: { by: g2 === 'unknown' ? 'grammar' : 'g2', gate: g2 } };
+    const track = this.o.voice;
+    if (!track) return fallback;
+    try {
+      // the track has its own timeout; this one guards against a track that never answers
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      await Promise.race([track.settle(seg.startMs, seg.endMs, VOICE.settleMs), new Promise<void>((r) => (timer = setTimeout(r, VOICE.settleMs + 200)))]);
+      clearTimeout(timer);
+      const v = track.query(seg.startMs, seg.endMs);
+      if (v.verdict === 'self' || v.verdict === 'other') {
+        return { ...seg, speaker: v.verdict, attribution: { by: 'voice', gate: v.verdict === 'other' ? 'other' : g2, sim: v.sim, voice: v.verdict } };
+      }
+      return { ...fallback, attribution: { ...fallback.attribution!, sim: v.sim, voice: v.verdict } };
+    } catch {
+      return fallback;
+    }
   }
 
   /** Engine time in ms since the session started. */
@@ -68,6 +107,7 @@ export class ConversationPipeline {
   push(pcm: Uint8Array, role: SpeakerRole): void {
     const dur = pcmDurationMs(pcm.byteLength);
     this.timeline.push(this.audioMs, dur, role);
+    this.o.voice?.push(pcm, this.audioMs);
     this.o.stt.push({ pcm, role, tMs: this.audioMs });
     this.audioMs += dur;
   }
@@ -107,5 +147,6 @@ export class ConversationPipeline {
     await this.o.stt.stop();
     await this.drain();
     this.unsub();
+    this.o.voice?.clear(); // voices other than the wearer's are never kept past the conversation
   }
 }

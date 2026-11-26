@@ -25,6 +25,25 @@ export interface TranscriptSegment {
   /** Audio-clock milliseconds since session start. */
   startMs: number;
   endMs: number;
+  /** How `speaker` was decided (final segments that went through the pipeline). */
+  attribution?: Attribution;
+}
+
+/**
+ * Who said a sentence, and on what evidence.
+ *  - `by`: 'voice' (matched against the wearer's voiceprint), 'g2' (the
+ *    glasses' role), 'grammar' (nothing known: detection rules decide), or
+ *    'script' (a scripted replay).
+ *  - `gate`: the speaker trade cards are gated on. Voice can only veto here
+ *    (someone else's voice), never add a trade the old rules wouldn't offer.
+ */
+export interface Attribution {
+  by: 'voice' | 'g2' | 'grammar' | 'script';
+  gate: SpeakerRole;
+  /** Similarity to the wearer's voiceprint, when the speech was scored. */
+  sim?: number;
+  /** The voice track's verdict, when one ran. */
+  voice?: 'self' | 'other' | 'gray' | 'mixed' | 'none';
 }
 
 export type Side = 'long' | 'short';

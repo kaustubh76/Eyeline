@@ -4,7 +4,7 @@ import { G2_METRICS, LENS, layoutCard, lensSafe, renderCard } from '../src/forma
 import { ConversationPipeline } from '../src/pipeline.js';
 import { ScriptedStt } from '../src/stt.js';
 import { resolveDue } from '../src/time.js';
-import type { ContextProviders, Position, TranscriptSegment } from '../src/types.js';
+import { isExecuting, type ContextProviders, type Position, type TranscriptSegment } from '../src/types.js';
 
 const SOL_POS: Position = { symbol: 'SOL', side: 'long', size: 12, entry: 66.15, mark: 68.99, leverage: 3, liqPrice: 44.8, pnlPct: 12.9 };
 
@@ -157,10 +157,13 @@ describe('CueEngine: what you see is what you confirm', () => {
     expect(titles).toEqual(['TRIM 50% SOL?', 'TRIM 75% SOL?', 'CLOSE SOL?', 'TRIM 25% SOL?', 'TRIM 33% SOL?', 'TRIM 50% SOL?']);
   });
 
-  it("ignores the other person's call as an action but remembers it", async () => {
+  it("never offers the other person's call as an action: shows it as their trade and remembers it", async () => {
     const e = new CueEngine({ providers: providers(), now: () => 0, canExecute: true });
     await e.ingest(seg("I'm long ETH at 3,400", 'other', 0));
-    expect(e.current?.kind).not.toBe('call');
+    const card = e.current!;
+    expect(card.title).toBe('THEM: LONG ETH @ 3,400');
+    expect(card.tone).toBe('ambient');
+    expect(card.actions.some((a) => isExecuting(a.intent))).toBe(false);
     expect(e.ledger.calls[0]?.speaker).toBe('other');
   });
 

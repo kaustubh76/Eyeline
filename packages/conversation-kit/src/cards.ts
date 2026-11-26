@@ -98,6 +98,8 @@ export interface CallCardOptions {
   notionals?: number[];
   defaultNotional?: number;
   venueLabel?: string;
+  /** The wearer's voiceprint matched the sentence: say so on the decision. */
+  byVoice?: boolean;
 }
 
 export function callCard(
@@ -109,7 +111,7 @@ export function callCard(
 ): Card {
   const px = call.price ?? quote?.price;
   const at = px ? `@ ${fmtPrice(px)}` : '@ mkt';
-  const now = existing ? `now: ${posLine(existing)}` : 'now: flat';
+  const now = `${existing ? `now: ${posLine(existing)}` : 'now: flat'}${o.byVoice ? ' | your voice' : ''}`;
   const head = `${call.side.toUpperCase()} ${call.symbol} ${at}`;
   const meta = base('call', 'call', o.canExecute ? 'decision' : 'attention', 91, `call:${call.symbol}`, nowMs);
   if (!o.canExecute) {
@@ -142,7 +144,7 @@ export function callCard(
 /** Trim choices offered by swiping a reduce card. */
 export const TRIM_STEPS = [0.25, 1 / 3, 0.5, 0.75, 1];
 
-export function manageCard(m: Extract<Detection, { kind: 'manage' }>, position: Position | null, nowMs: number): Card {
+export function manageCard(m: Extract<Detection, { kind: 'manage' }>, position: Position | null, nowMs: number, o: { byVoice?: boolean } = {}): Card {
   if (!position) {
     return {
       ...base('mng', 'manage', 'attention', 82, `mng:${m.symbol}`, nowMs),
@@ -158,7 +160,7 @@ export function manageCard(m: Extract<Detection, { kind: 'manage' }>, position: 
     const left = position.size * (1 - f);
     return {
       title: f >= 1 ? `CLOSE ${m.symbol}?` : `TRIM ${pct}% ${m.symbol}?`,
-      lines: [`${posLine(position)} | ${fmtQty(position.size)} -> ${fmtQty(left)}`, 'reduce-only market order'],
+      lines: [`${posLine(position)} | ${fmtQty(position.size)} -> ${fmtQty(left)}`, o.byVoice ? 'reduce-only | your voice' : 'reduce-only market order'],
       actions: [
         { gesture: 'click', label: f >= 1 ? 'close' : `trim ${pct}%`, intent: { type: 'reduce', symbol: m.symbol, fraction: f } },
         DECLINE,
@@ -177,6 +179,28 @@ export function manageCard(m: Extract<Detection, { kind: 'manage' }>, position: 
     variant: start,
     sticky: true,
     expiresAtMs: nowMs + DECISION_TTL_MS,
+  };
+}
+
+/**
+ * The other person states their own trade ("I'm trimming half my SOL"): worth
+ * knowing next to your position, never a button - it is their trade, not yours.
+ * Shown instead of the plain context card for that coin.
+ */
+export function theirTradeCard(d: Extract<Detection, { kind: 'call' | 'manage' }>, position: Position | null, nowMs: number, who?: string): Card {
+  const what =
+    d.kind === 'call'
+      ? `${d.side.toUpperCase()} ${d.symbol}${d.price ? ` @ ${fmtPrice(d.price)}` : ''}${d.stop ? `, stop ${fmtPrice(d.stop)}` : ''}`
+      : d.op === 'close' || d.fraction >= 1
+        ? `CLOSE ${d.symbol}`
+        : `TRIM ${Math.round(d.fraction * 100)}% ${d.symbol}`;
+  const name = who?.trim() ? who.trim().split(/\s+/)[0]! : 'them';
+  return {
+    ...base('their', 'call', 'ambient', 46, `their:${d.symbol}`, nowMs),
+    symbol: d.symbol,
+    title: `${name.toUpperCase()}: ${what}`,
+    lines: ['their trade, nothing to confirm', position ? `you ${posLine(position)}` : `you: no ${d.symbol} position`],
+    actions: [{ gesture: 'click', label: 'save', intent: { type: 'note', text: `Their trade (${name === 'them' ? 'them' : name}): ${what} - "${d.text}"` } }, DISMISS],
   };
 }
 

@@ -10,3 +10,4 @@ export * from './engine.js';
 export * from './stt.js';
 export * from './pipeline.js';
 export * from './protocol.js';
+export * from './voice.js';

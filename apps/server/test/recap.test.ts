@@ -20,6 +20,8 @@ describe('recap', () => {
   ledger.followups.push({ tMs: 1, speaker: 'other', item: { text: 'Can you send me the deck by Thursday?', due: 'by thursday', owner: 'you' } });
   ledger.followups.push({ tMs: 2, speaker: 'other', item: { text: 'And intro me to Aisha next week.', due: 'next week', owner: 'you' } });
   ledger.followups.push({ tMs: 3, speaker: 'other', item: { text: "I'll send you the term sheet tomorrow.", due: 'tomorrow', owner: 'them' } });
+  ledger.moves.push({ tMs: 4, speaker: 'other', item: { symbol: 'SOL', op: 'trim', fraction: 0.5, text: "I'm trimming half my SOL" } });
+  ledger.moves.push({ tMs: 5, speaker: 'self', item: { symbol: 'SOL', op: 'trim', fraction: 0.5, text: "I'll trim half my SOL" } });
   const r = buildRecap({
     ledger,
     durationMs: 18 * 60_000,
@@ -42,6 +44,11 @@ describe('recap', () => {
     expect(r.followupMessage).toBe("Great to meet today, Rahul. As promised, I'll send you the deck by Thursday and intro you to Aisha next week.");
     expect(r.followups.map((f) => f.owner)).toEqual(['you', 'you', 'them']);
     expect(r.followups[0]?.dueIso?.slice(0, 10)).toBe('2026-11-26');
+  });
+
+  it("lists the other person's own trades under their calls; yours are your actions", () => {
+    expect(r.theirCalls).toEqual(['TRIM 50% SOL: "I\'m trimming half my SOL"']);
+    expect(r.yourCalls).toEqual([]);
   });
 
   it('reports price at mention vs now with its source, and a stop that was not set', () => {
