@@ -6,7 +6,13 @@
 //
 // Every decision is confirmed with a real (simulated) tap only after it has
 // been on the lens for 1.5 s - the same path a wearer takes.
-import { spawn } from 'node:child_process';
+//
+// Two things about the simulator on macOS:
+//  - keep its window visible: macOS pauses the web view of a hidden window, so
+//    cards pushed by the server pile up unseen (this script brings it to the front);
+//  - the run ends by opening the exit dialog, which closes EYELINE's page in the
+//    simulator: start a fresh simulator before the next --attach run.
+import { execFile, spawn } from 'node:child_process';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -60,6 +66,11 @@ async function until(fn, ms, label) {
 }
 
 const input = (action) => fetch(`${API}/input`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action }) });
+/** macOS pauses the web view of a hidden window: put the simulator in front for the run. */
+const toFront = () =>
+  process.platform === 'darwin'
+    ? new Promise((r) => execFile('osascript', ['-e', 'tell application "System Events" to set frontmost of (first process whose name is "evenhub-simulator") to true'], () => r()))
+    : Promise.resolve();
 let since = -1;
 const frames = [];
 async function poll() {
@@ -103,6 +114,7 @@ try {
     start('npx', ['evenhub-simulator', '--no-glow', '--automation-port', String(simPort), url]);
     await until(async () => (await (await fetch(`${API}/ping`)).text()).includes('pong'), 30_000, 'simulator');
   }
+  await toFront();
   await until(async () => (await poll(), frames.some((f) => f.title)), 30_000, 'first card');
   check('glasses paired and show a card (never a black screen)', Boolean(lastFrame()?.status));
   await shot('brief');

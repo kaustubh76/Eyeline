@@ -39,6 +39,8 @@ export class Link {
   private heartbeat: ReturnType<typeof setInterval> | null = null;
   private creds: LinkCreds | null = null;
   private usedToken = false;
+  /** Paired at least once since this page loaded: later hellos are reconnects, not a reopened app. */
+  private pairedOnce = false;
   paired = false;
 
   constructor(
@@ -96,7 +98,14 @@ export class Link {
     ws.onopen = () => {
       if (ws !== this.ws) return;
       this.usedToken = Boolean(creds.token);
-      this.sendRaw(ws, { t: 'hello', deviceId: creds.deviceId, token: creds.token, code: creds.token ? undefined : creds.code, app: { version: '0.2.0', host: creds.host ?? 'browser' } });
+      this.sendRaw(ws, {
+        t: 'hello',
+        deviceId: creds.deviceId,
+        token: creds.token,
+        code: creds.token ? undefined : creds.code,
+        app: { version: '0.2.0', host: creds.host ?? 'browser' },
+        fresh: !this.pairedOnce,
+      });
       this.heartbeat = setInterval(() => this.send({ t: 'ping' }), 20_000);
     };
     ws.onmessage = (ev) => {
@@ -109,6 +118,7 @@ export class Link {
       }
       if (m.t === 'paired') {
         this.paired = true;
+        this.pairedOnce = true;
         this.retry = 0;
         this.on.token(m.token);
         this.on.state('paired');

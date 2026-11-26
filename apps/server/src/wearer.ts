@@ -163,12 +163,17 @@ export class Wearer {
     return p;
   }
 
-  attach(sink: (m: ToGlasses) => void): void {
+  /**
+   * `fresh`: EYELINE was just opened on the glasses (not a reconnect). Opening it
+   * shows the brief again, unless a conversation or a card is already on the lens.
+   */
+  attach(sink: (m: ToGlasses) => void, o: { fresh?: boolean } = {}): void {
     this.sink = sink;
     this.sendState();
     this.refreshStatus(true);
     this.out({ t: 'frame', frame: this.frame });
-    if (!this.greeted) {
+    const reopened = Boolean(o.fresh) && !this.live && !this.wrapping && !this.engine.current;
+    if (!this.greeted || reopened) {
       this.greeted = true;
       void this.showBrief();
     }

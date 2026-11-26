@@ -10,6 +10,7 @@ The jury scores usefulness (30%), read & write (25%), execution (20%), display/v
 4. `FOLLOWUP_DELAY_MS=60000` if you want to show the "since you discussed it" nudge.
 5. Run `npm run dev:server`, `npm run dev:glasses`, `npm run sim`. Pair once. Arrange: simulator (glasses + phone screen) on the left, Telegram desktop on the right.
 6. Dry run once with `npm run e2e:sim` to make sure the market sources and pairing are up.
+7. While recording, keep the simulator window visible: macOS pauses the web view of a hidden window, so cards would pile up unseen. A double tap on an *empty* lens opens the exit dialog. The simulator has no dialog, so EYELINE closes; restart the simulator if that happens.
 
 ## Shot list
 

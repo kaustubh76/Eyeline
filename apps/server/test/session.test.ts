@@ -124,6 +124,30 @@ describe('Wearer + Registry', () => {
     expect(reg.all()).not.toContain(w);
   });
 
+  it('reopening EYELINE on the glasses shows the brief again; a reconnect does not', async () => {
+    const reg = new Registry(s, 60_000);
+    const first = glasses();
+    const sock = {};
+    const w = reg.attach('device-6', sock, first.send, { fresh: true });
+    await new Promise((r) => setTimeout(r, 50));
+    expect(first.last()?.kind).toBe('brief');
+    w.engine.dismiss(); // the brief went away; the lens is empty
+
+    reg.detach('device-6', sock); // Wi-Fi blip: same page, reconnecting
+    const blip = glasses();
+    const blipSock = {};
+    reg.attach('device-6', blipSock, blip.send, { fresh: false });
+    await new Promise((r) => setTimeout(r, 50));
+    expect(blip.frames().every((f) => f === null)).toBe(true);
+
+    reg.detach('device-6', blipSock); // the wearer closes EYELINE and opens it again
+    const reopened = glasses();
+    reg.attach('device-6', {}, reopened.send, { fresh: true });
+    await new Promise((r) => setTimeout(r, 50));
+    expect(reopened.last()?.kind).toBe('brief');
+    w.dispose();
+  });
+
   it('every gesture gets visible feedback, even with nothing on the lens', async () => {
     const reg = new Registry(s, 60_000);
     const g = glasses();

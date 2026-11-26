@@ -51,6 +51,20 @@ describe('Link (regression: reconnect loop)', () => {
     expect(hello.code).toBeUndefined(); // the token is tried first
   });
 
+  it('says "fresh" only in the first hello after EYELINE opens, not when reconnecting', () => {
+    FakeSocket.all = [];
+    const link = new Link({ message: () => {}, state: () => {}, token: () => {} }, FakeSocket as never);
+    link.connect({ url: 'ws://x/ws', deviceId: 'd1', code: '123456' });
+    const first = FakeSocket.all[0]!;
+    first.open();
+    expect(JSON.parse(String(first.sent[0]))).toMatchObject({ t: 'hello', fresh: true });
+    first.serverSays({ t: 'paired', token: 'tok', deviceId: 'd1', serverVersion: '0.2.0' });
+    link.connect({ url: 'ws://x/ws', deviceId: 'd1', token: 'tok' }); // same page, new socket
+    const second = FakeSocket.all[1]!;
+    second.open();
+    expect(JSON.parse(String(second.sent[0]))).toMatchObject({ t: 'hello', fresh: false });
+  });
+
   it('falls back from a refused token to the pairing code once', () => {
     FakeSocket.all = [];
     const tokens: (string | undefined)[] = [];

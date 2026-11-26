@@ -30,6 +30,7 @@ export function parseClient(raw: string): FromGlasses | null {
         code: str(m['code'], 12),
         token: str(m['token'], 100),
         app: { version: str(app['version'], 20), host: app['host'] === 'g2' ? 'g2' : 'browser' },
+        fresh: m['fresh'] === true,
       };
     }
     case 'input': {

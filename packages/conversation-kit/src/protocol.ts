@@ -32,7 +32,15 @@ export type ToGlasses =
   | { t: 'error'; text: string };
 
 export type FromGlasses =
-  | { t: 'hello'; deviceId: string; code?: string; token?: string; app?: { version?: string; host?: 'g2' | 'browser' } }
+  | {
+      t: 'hello';
+      deviceId: string;
+      code?: string;
+      token?: string;
+      app?: { version?: string; host?: 'g2' | 'browser' };
+      /** First hello since EYELINE was opened (not a reconnect): the lens shows the brief again. */
+      fresh?: boolean;
+    }
   | {
       t: 'input';
       gesture: Gesture | 'long_press_release';

@@ -151,7 +151,7 @@ wss.on('connection', (ws: WebSocket, req: IncomingMessage) => {
       clearTimeout(authTimer);
       deviceId = r.deviceId;
       send({ t: 'paired', token: r.token, deviceId, serverVersion: '0.2.0' });
-      wearer = registry.attach(deviceId, token, send);
+      wearer = registry.attach(deviceId, token, send, { fresh: msg.fresh });
       wearer.runDemoHook = () => startDemo(wearer!);
       log(`paired ${deviceId.slice(0, 6)} from ${ip} (${msg.app?.host ?? 'browser'})`);
       return;

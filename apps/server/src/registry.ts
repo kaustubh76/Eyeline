@@ -23,7 +23,7 @@ export class Registry {
     private readonly graceMs = 120_000,
   ) {}
 
-  attach(deviceId: string, socket: object, sink: (m: ToGlasses) => void): Wearer {
+  attach(deviceId: string, socket: object, sink: (m: ToGlasses) => void, o: { fresh?: boolean } = {}): Wearer {
     let e = this.entries.get(deviceId);
     if (!e) {
       e = { wearer: new Wearer(deviceId, this.s), socket: null, grace: null };
@@ -35,7 +35,7 @@ export class Registry {
       this.s.log(`[${deviceId.slice(0, 6)}] reconnected${e.wearer.live ? ' - session resumed' : ''}`);
     }
     e.socket = socket;
-    e.wearer.attach(sink);
+    e.wearer.attach(sink, o);
     return e.wearer;
   }
 
