@@ -23,7 +23,8 @@
     "pack": "npm run pack -w @eyeline/glasses",
     "doctor": "npm run doctor -w @eyeline/server",
     "testnet:seed": "npm run seed -w @eyeline/server",
-    "check:hyperliquid": "tsx apps/server/scripts/hl-sigcheck.mts"
+    "check:hyperliquid": "tsx apps/server/scripts/hl-sigcheck.mts",
+    "voice:eval": "tsx apps/server/scripts/voice-eval.mts"
   },
   "engines": {
     "node": ">=20.17"

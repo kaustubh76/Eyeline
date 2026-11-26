@@ -252,7 +252,7 @@ export class Wearer {
   start(o: StartOptions = {}): Promise<boolean> {
     return this.serial(async () => {
       if (this.pipeline) return true;
-      this.voice?.cancel('a conversation started');
+      this.endVoice('a conversation started');
       const meeting = o.meeting ?? (await this.s.agenda.nextMeeting().catch(() => null));
       const counterpart = await resolveCounterpart(meeting, { notes: this.s.notes, telegram: this.s.tgUser });
       const stt = o.scripted ?? (await this.s.makeStt(counterpart ? [counterpart.name] : []));
@@ -446,7 +446,7 @@ export class Wearer {
   async input(g: Gesture | 'long_press_release', ctx: ActContext = {}): Promise<void> {
     if (g === 'long_press_release') return this.endDictation();
     if (this.voice) {
-      if (g === 'double_click') this.voice.cancel(this.voice.kind === 'teach' ? 'cancelled' : 'done');
+      if (g === 'double_click') this.endVoice(this.voice.kind === 'teach' ? 'cancelled' : 'done');
       else this.toast(this.voice.kind === 'teach' ? 'read the line aloud | 2x: cancel' : 'talk, or let them talk | 2x: done');
       return;
     }
@@ -515,7 +515,7 @@ export class Wearer {
   }
 
   async menu(item: MenuItemId): Promise<void> {
-    this.voice?.cancel('menu');
+    this.endVoice('menu');
     switch (item) {
       case 'toggle':
         await (this.live ? this.stop() : this.start());
@@ -543,7 +543,7 @@ export class Wearer {
 
   lifecycle(event: 'menu_open' | 'menu_close' | 'exit_prompt' | 'exit' | 'foreground'): void {
     if (event === 'menu_open') this.pendingExec?.cancel('menu opened');
-    if (event === 'exit') this.voice?.cancel('EYELINE closed');
+    if (event === 'exit') this.endVoice('EYELINE closed');
     if (event === 'exit' && this.live) void this.stop('closed on the glasses');
     if (event === 'foreground') this.out({ t: 'frame', frame: this.frame });
   }
@@ -782,6 +782,19 @@ export class Wearer {
     return new VoiceTrack({ embedder: model, print, onChunk: (c) => this.voiceStats[c.label]++ });
   }
 
+  /** End teaching/testing now: the mic mode and the status line come back at once. */
+  private endVoice(why: string): void {
+    const v = this.voice;
+    if (!v) return;
+    this.voice = null;
+    v.cancel(why);
+    if (this.mic === 'enroll') {
+      this.mic = 'off';
+      this.sendState();
+    }
+    this.refreshStatus(true);
+  }
+
   private voiceUi(): VoiceUi {
     return {
       show: (title: string, lines: string[], tone: Tone = 'attention') => this.engine.push({ ...statusCard(title, lines, this.engine.nowMs, 75, tone), entityKey: 'voice' }),
@@ -819,7 +832,7 @@ export class Wearer {
 
   private async runVoice(make: () => Promise<VoiceActivity | null>): Promise<void> {
     if (this.live) return this.toast('end the conversation first');
-    this.voice?.cancel('restarted');
+    this.endVoice('restarted');
     if (!this.s.voice.enabled) return this.result('VOICE ID OFF', ['VOICE_ID=0 on your server']);
     this.toast('● loading the voice model', 15_000);
     const activity = await make();
@@ -942,7 +955,7 @@ export class Wearer {
   }
 
   dispose(): void {
-    this.voice?.cancel('closed');
+    this.endVoice('closed');
     for (const t of this.timers) clearInterval(t);
     if (this.viewTimer) clearInterval(this.viewTimer);
     void this.pipeline?.stop();

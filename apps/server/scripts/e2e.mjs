@@ -3,10 +3,11 @@
 //   node apps/server/scripts/e2e.mjs --spawn --whisper   # + live speech through local Whisper
 //   node apps/server/scripts/e2e.mjs --spawn --deepgram  # + live speech through Deepgram (DEEPGRAM_API_KEY, or the root .env)
 //   node apps/server/scripts/e2e.mjs --spawn --fallback  # a rejected Deepgram key: the conversation runs on local Whisper
+//   node apps/server/scripts/e2e.mjs --spawn --voice     # teach the server a voice, then tell it from another (local, free)
 //   node apps/server/scripts/e2e.mjs ws://host:port/ws CODE   # against a running server
 // Each mode pins its speech engine, so a plain run never spends Deepgram or OpenAI credits.
 import { execFileSync, spawn } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -18,7 +19,8 @@ const spawnServer = args.includes('--spawn');
 const whisper = args.includes('--whisper');
 const deepgram = args.includes('--deepgram');
 const fallback = args.includes('--fallback');
-const localModel = whisper || fallback;
+const voiceMode = args.includes('--voice');
+const localModel = whisper || fallback || voiceMode;
 const positional = args.filter((a) => !a.startsWith('--'));
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
 const port = Number(process.env.E2E_PORT) || 8897;
@@ -63,6 +65,7 @@ function client(hello) {
 const send = (c, m) => c.ws.send(JSON.stringify(m));
 
 let server = null;
+const dataDir = mkdtempSync(join(tmpdir(), 'eyeline-e2e-'));
 try {
   if (spawnServer) {
     server = spawn('npx', ['tsx', 'apps/server/src/main.ts'], {
@@ -77,7 +80,8 @@ try {
         // --fallback: a well-formed key Deepgram refuses at the handshake (401, nothing is billed)
         DEEPGRAM_API_KEY: deepgram ? process.env.DEEPGRAM_API_KEY : fallback ? '0'.repeat(40) : '',
         OPENAI_API_KEY: '',
-        DATA_DIR: mkdtempSync(join(tmpdir(), 'eyeline-e2e-')),
+        DATA_DIR: dataDir,
+        VOICE_ID: voiceMode ? '1' : '0',
         TELEGRAM_BOT_TOKEN: '',
         TELEGRAM_SESSION: '',
       },
@@ -203,7 +207,94 @@ try {
     }
   }
 
-  // 5. brute force: five wrong codes lock the address out
+  // 5. voice separation: teach the server Daniel's voice, then tell him from Karen (local Whisper + local speaker model)
+  if (voiceMode) {
+    if (!existsSync('/usr/bin/say')) check('voice separation (needs macOS say)', false, 'skipped');
+    else {
+      const dir = mkdtempSync(join(tmpdir(), 'eyeline-voice-'));
+      let n = 0;
+      const tts = (voice, text) => {
+        const f = join(dir, `${n++}.wav`);
+        execFileSync('say', ['-v', voice, '-o', f, '--data-format=LEI16@16000', text]);
+        const b = readFileSync(f);
+        return b.subarray(b.indexOf('data') + 8);
+      };
+      const WEARER = 'Daniel';
+      const OTHER = 'Karen';
+      const TEACH = [
+        "I'll trim half my SOL into this bounce, and keep the rest running.",
+        "I'm going long ETH here, with a stop just under sixteen hundred.",
+        'Are you still long Solana, or did you sell after the unlock?',
+      ];
+      const c = await client({ deviceId: 'e2e-voice', code });
+      await until(() => c.msgs.some((m) => m.t === 'paired'), 3000);
+      const last = () => c.frames().at(-1);
+      const tapCard = () => {
+        const f = last();
+        send(c, { t: 'input', gesture: 'click', cardId: f.id, rev: f.rev, shownForMs: 1500 });
+      };
+      const silence = Buffer.alloc(3200);
+      const stream = async (pcm, leadMs = 600, trailingMs = 1500) => {
+        for (let i = 0; i < leadMs / 100; i++) (c.ws.send(Buffer.concat([Buffer.from([0]), silence])), await wait(100));
+        for (let o = 0; o < pcm.length; o += 3200) (c.ws.send(Buffer.concat([Buffer.from([0]), pcm.subarray(o, o + 3200)])), await wait(100));
+        for (let i = 0; i < trailingMs / 100; i++) (c.ws.send(Buffer.concat([Buffer.from([0]), silence])), await wait(100));
+      };
+
+      send(c, { t: 'menu', item: 'voice' });
+      await until(() => last()?.title === '▶ YOUR VOICE: not set', 10_000);
+      check('My voice asks first: the tap on "teach" is the consent', last()?.title === '▶ YOUR VOICE: not set' && last()?.hint === 'tap teach | 2x close');
+      await wait(600);
+      tapCard();
+      await until(() => last()?.title === 'VOICE 1/3: read aloud', 90_000); // the speaker model loads on first use
+      check('teaching starts with line 1 of 3 and the mic on', last()?.title === 'VOICE 1/3: read aloud' && c.msgs.some((m) => m.t === 'state' && m.mic === 'enroll'));
+      for (const [i, text] of TEACH.entries()) {
+        await stream(tts(WEARER, text));
+        await until(() => last()?.title === (i < 2 ? `VOICE ${i + 2}/3: read aloud` : 'VOICE SAVED') || /AGAIN|NOT SAVED/.test(last()?.title ?? ''), 20_000);
+      }
+      const saved = last();
+      check('three lines read aloud: VOICE SAVED', saved?.title === 'VOICE SAVED', `${saved?.title} / ${saved?.body?.join(' / ')}`);
+      const file = join(dataDir, 'voice', 'e2e-voice.json');
+      const rec = existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : null;
+      check('the voiceprint is numbers only, readable by you only (0600)', Boolean(rec) && (statSync(file).mode & 0o777) === 0o600 && rec.lines.length === 3 && rec.centroid.length === rec.dim && !('audio' in rec));
+      if (saved?.body) console.log(`   lens: ${saved.title} / ${saved.body.join(' / ')}`);
+
+      send(c, { t: 'start' });
+      await until(() => c.msgs.some((m) => m.t === 'state' && m.session === 'live'), 20_000);
+      check('the conversation knows your voice', c.frames().some((f) => f?.title === 'LISTENING' && f.body.includes('knows your voice')));
+      const finals = () => c.msgs.filter((m) => m.t === 'transcript' && m.final);
+      await stream(tts(OTHER, 'Wait, are you still long Solana?'));
+      await until(() => c.frames().some((f) => f?.title === 'Q: your SOL?'), 15_000);
+      check("Karen's question about your book is answered", c.frames().some((f) => f?.title === 'Q: your SOL?'));
+      const before = c.frames().length;
+      await stream(tts(OTHER, "Honestly, I'll trim half my SOL into this bounce."));
+      await until(() => c.frames().slice(before).some((f) => /^[A-Z]+: TRIM 50% SOL$/.test(f?.title ?? '')), 25_000);
+      const afterKaren = c.frames().slice(before);
+      check("Karen's \"I'll trim half my SOL\" is her trade: no TRIM card for you", !afterKaren.some((f) => f?.title?.startsWith('▶ TRIM')) && afterKaren.some((f) => /^[A-Z]+: TRIM 50% SOL$/.test(f?.title ?? '')));
+      await stream(tts(WEARER, "I'll trim half my SOL into this bounce."));
+      await until(() => c.frames().some((f) => f?.title === '▶ TRIM 50% SOL?'), 20_000);
+      const trim = c.frames().find((f) => f?.title === '▶ TRIM 50% SOL?');
+      check('your "I\'ll trim half my SOL" is a decision, confirmed by your voice', Boolean(trim) && trim.body.includes('reduce-only | your voice'));
+      const labels = finals().map((m) => `${m.label}: ${m.text}`);
+      console.log(`   heard: ${labels.join(' | ')}`);
+      check('the phone transcript says who spoke, by voice', finals().length >= 3 && finals().slice(0, 2).every((m) => m.label === 'Them') && finals().at(-1).label === 'You');
+      send(c, { t: 'stop' });
+      await until(() => c.frames().some((f) => f?.title?.startsWith('RECAP')), 20_000);
+
+      send(c, { t: 'menu', item: 'voice' });
+      await until(() => /^YOUR VOICE: set/.test(last()?.title ?? ''), 10_000);
+      send(c, { t: 'input', gesture: 'down' });
+      await wait(300);
+      send(c, { t: 'input', gesture: 'down' });
+      await until(() => last()?.title === 'DELETE YOUR VOICE?', 5000);
+      await wait(600);
+      tapCard();
+      await until(() => last()?.title === 'VOICE DELETED', 5000);
+      check('delete on the lens removes the voiceprint file', last()?.title === 'VOICE DELETED' && !existsSync(file));
+      c.ws.close();
+    }
+  }
+
+  // 6. brute force: five wrong codes lock the address out
   {
     for (let i = 0; i < 4; i++) {
       const c = await client({ deviceId: 'e2e-brute', code: String(100000 + i) });
