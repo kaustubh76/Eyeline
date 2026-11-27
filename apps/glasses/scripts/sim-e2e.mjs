@@ -8,8 +8,10 @@
 // been on the lens for 1.5 s - the same path a wearer takes.
 //
 // Two things about the simulator on macOS:
-//  - keep its window visible: macOS pauses the web view of a hidden window, so
-//    cards pushed by the server pile up unseen (this script brings it to the front);
+//  - macOS suspends the web view of a covered window, so cards pushed by the
+//    server pile up unseen. This script brings the simulator to the front, and
+//    while it polls takes a webview snapshot every 2 s, which keeps the page
+//    running even when you work in another app (macOS then refuses to raise it);
 //  - the run ends by opening the exit dialog, which closes EYELINE's page in the
 //    simulator: start a fresh simulator before the next --attach run.
 import { execFile, spawn } from 'node:child_process';
@@ -73,7 +75,22 @@ const toFront = () =>
     : Promise.resolve();
 let since = -1;
 const frames = [];
+let awakeAt = 0;
+/**
+ * macOS suspends the web view of a covered window, and refuses to bring the
+ * simulator to the front while you are using another app: cards then queue
+ * unseen. A webview snapshot makes the page run again, so polling takes one
+ * every 2 s (it is not a gesture: the lens never sees it).
+ */
+async function keepAwake() {
+  if (process.platform !== 'darwin' || Date.now() - awakeAt < 2000) return;
+  awakeAt = Date.now();
+  await fetch(`${API}/screenshot/webview`)
+    .then((r) => r.arrayBuffer())
+    .catch(() => undefined);
+}
 async function poll() {
+  await keepAwake();
   const r = await fetch(`${API}/console${since >= 0 ? `?since_id=${since}` : ''}`);
   const j = await r.json();
   for (const e of j.entries ?? []) {

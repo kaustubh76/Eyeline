@@ -43,6 +43,8 @@ export interface Exchange extends PositionProvider {
   readonly label: string;
   /** True for the in-memory demo book. */
   readonly demo: boolean;
+  /** True when fills are simulated against a live order book: nothing reaches an exchange. */
+  readonly paper?: boolean;
   selfCheck(): Promise<SelfCheck>;
   /** Reduce-only market order closing `fraction` of the position. */
   reduce(symbol: string, fraction: number, o?: OrderOptions): Promise<Fill>;

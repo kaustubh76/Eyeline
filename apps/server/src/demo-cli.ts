@@ -44,7 +44,7 @@ const send = (m: ToGlasses) => {
 
 const script = loadDemo(join(services.dataDir, 'demo-script.json'));
 console.log(`EYELINE demo: ${script.title}`);
-console.log(`market: ${services.market.health().filter((h) => h.up).map((h) => h.name).join(' > ')} | book: ${services.demoExchange.venue}\n`);
+console.log(`market: ${services.market.health().filter((h) => h.up).map((h) => h.name).join(' > ')} | book: ${live ? services.exchange.venue : services.demoExchange.venue}\n`);
 
 const w = new Wearer('cli-demo', services);
 w.attach(send);

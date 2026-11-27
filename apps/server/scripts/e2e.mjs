@@ -84,6 +84,9 @@ try {
         VOICE_ID: voiceMode ? '1' : '0',
         TELEGRAM_BOT_TOKEN: '',
         TELEGRAM_SESSION: '',
+        // the demo book only (EYELINE_MOCK above): no venue key reaches the test server
+        HYPERLIQUID_API_WALLET_PRIVATE_KEY: '',
+        HYPERLIQUID_MAINNET_ACCOUNT: '',
       },
       stdio: ['ignore', 'pipe', 'pipe'],
       detached: true,
