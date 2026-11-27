@@ -28,7 +28,10 @@
     "desk": "npm run desk -w @eyeline/server --",
     "desk:run": "npm run desk:run -w @eyeline/server --",
     "journal:verify": "npm run journal:verify -w @eyeline/server --",
-    "e2e:desk": "node apps/server/scripts/desk-e2e.mjs"
+    "e2e:desk": "node apps/server/scripts/desk-e2e.mjs",
+    "wallet:setup": "npm run wallet:setup -w @eyeline/server --",
+    "journal:anchor": "npm run journal:anchor -w @eyeline/server --",
+    "journal:proof": "npm run journal:proof -w @eyeline/server --"
   },
   "engines": {
     "node": ">=20.17"

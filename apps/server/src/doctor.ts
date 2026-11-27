@@ -7,6 +7,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { fmtPct, fmtPrice } from '@eyeline/conversation-kit';
 import { loadConfig } from './config.js';
+import { coinbaseDoctor } from './integrations/coinbase-wallet.js';
 import { checkDeepgramKey } from './integrations/deepgram.js';
 import { buildServices } from './services.js';
 
@@ -74,6 +75,8 @@ line(Boolean(meeting), 'next meeting', meeting ? `${meeting.title} with ${meetin
 for (const f of ['notes.json', 'agenda.json', 'unlocks.json']) line(existsSync(join(s.dataDir, f)), `data/${f}`, existsSync(join(s.dataDir, f)) ? 'present' : `optional - see data/${f.replace('.json', '.example.json').replace('unlocks.example', 'unlocks.demo')}`);
 line(Boolean(s.google), 'google', s.google ? 'configured' : 'optional');
 line(Boolean(s.notion), 'notion', s.notion ? 'configured' : 'optional');
+const cb = await coinbaseDoctor(join(config.dataDir ?? join(root, '.data'), 'journal')); // read-only: never creates the wallet
+line(cb.ok, 'coinbase wallet', cb.detail);
 if (notes.length) console.log(`\nnotes:\n  ${notes.join('\n  ')}`);
 await s.tgUser?.stop();
 s.nudges.stop();
