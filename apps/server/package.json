@@ -11,7 +11,10 @@
     "test": "vitest run",
     "demo": "tsx --env-file-if-exists=../../.env src/demo-cli.ts",
     "doctor": "tsx --env-file-if-exists=../../.env src/doctor.ts",
-    "seed": "tsx --env-file-if-exists=../../.env src/seed.ts"
+    "seed": "tsx --env-file-if-exists=../../.env src/seed.ts",
+    "desk": "tsx --env-file-if-exists=../../.env src/desk/cli.ts",
+    "desk:run": "tsx --env-file-if-exists=../../.env src/desk/run.ts",
+    "journal:verify": "tsx --env-file-if-exists=../../.env src/journal-verify.ts"
   },
   "dependencies": {
     "@eyeline/conversation-kit": "0.1.0",

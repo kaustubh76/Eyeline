@@ -24,7 +24,11 @@
     "doctor": "npm run doctor -w @eyeline/server",
     "testnet:seed": "npm run seed -w @eyeline/server",
     "check:hyperliquid": "tsx apps/server/scripts/hl-sigcheck.mts",
-    "voice:eval": "tsx apps/server/scripts/voice-eval.mts"
+    "voice:eval": "tsx apps/server/scripts/voice-eval.mts",
+    "desk": "npm run desk -w @eyeline/server --",
+    "desk:run": "npm run desk:run -w @eyeline/server --",
+    "journal:verify": "npm run journal:verify -w @eyeline/server --",
+    "e2e:desk": "node apps/server/scripts/desk-e2e.mjs"
   },
   "engines": {
     "node": ">=20.17"

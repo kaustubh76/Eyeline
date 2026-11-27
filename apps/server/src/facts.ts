@@ -41,6 +41,34 @@ export class FactChecker implements FactProvider {
     private readonly now: () => Date = () => new Date(),
   ) {}
 
+  /** Live funding for a coin on every venue (EYELINE Desk's board): per 8 h, in percent, venue named. */
+  private fundingBoard: ((symbol: string) => { venue: string; pct8h: number }[]) | null = null;
+
+  /** Check funding claims against every live venue at once instead of the first one that answers. */
+  useFundingBoard(fn: (symbol: string) => { venue: string; pct8h: number }[]): void {
+    this.fundingBoard = fn;
+  }
+
+  /**
+   * Across venues: NO only when every live venue with non-flat funding says
+   * the opposite; OK only when every one agrees; mixed is "??", never NO.
+   */
+  private fundingAcross(c: Claim): ClaimCheck | null {
+    const all = c.symbol && this.fundingBoard ? this.fundingBoard(c.symbol) : [];
+    if (all.length < 2) return null;
+    const sorted = [...all].sort((a, b) => b.pct8h - a.pct8h);
+    const pct = (v: number) => `${v > 0 ? '+' : v < 0 ? '-' : ''}${Math.abs(v).toFixed(3)}%`;
+    const source = `${sorted[0]!.venue} ${pct(sorted[0]!.pct8h)} | ${sorted[sorted.length - 1]!.venue} ${pct(sorted[sorted.length - 1]!.pct8h)} /8h`;
+    const live = all.filter((v) => Math.abs(v.pct8h) >= 0.0005);
+    if (!live.length) return { verdict: 'unverified', detail: `funding is flat on ${all.length} venues`, source };
+    const want = c.sign ?? 1;
+    const agree = live.filter((v) => Math.sign(v.pct8h) === want).length;
+    const word = want > 0 ? 'positive' : 'negative';
+    if (agree === live.length) return { verdict: 'confirmed', detail: `funding is ${word} on ${agree} of ${all.length} venues`, source };
+    if (agree === 0) return { verdict: 'contradicted', detail: `funding is ${want > 0 ? 'negative' : 'positive'} on ${live.length} of ${all.length} venues`, source };
+    return { verdict: 'unverified', detail: `venues disagree: ${agree} of ${live.length} ${word}`, source };
+  }
+
   async check(c: Claim): Promise<ClaimCheck> {
     switch (c.topic) {
       case 'funding':
@@ -59,6 +87,8 @@ export class FactChecker implements FactProvider {
   }
 
   private async funding(c: Claim): Promise<ClaimCheck> {
+    const across = this.fundingAcross(c);
+    if (across) return across;
     const q = c.symbol ? await this.market.getQuote(c.symbol).catch(() => null) : null;
     if (q?.fundingPct === undefined || q.fundingSynthetic) return { verdict: 'unverified', detail: 'no live funding data' };
     const actual = q.fundingPct;

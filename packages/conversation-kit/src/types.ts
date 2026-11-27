@@ -87,6 +87,11 @@ export type Detection =
       text: string;
     }
   | { kind: 'position_question'; symbol?: string; speaker: SpeakerRole; text: string }
+  /**
+   * A cross-exchange carry or hedge in your own words: "put on the SOL carry,
+   * 200 a leg" (open), "unwind the SOL carry" (close), "hedge half my SOL".
+   */
+  | { kind: 'desk'; op: 'open' | 'close' | 'hedge'; symbol: string; usd?: number; fraction?: number; speaker: SpeakerRole; text: string }
   | { kind: 'followup'; text: string; due?: string; owner: Owner; speaker: SpeakerRole };
 
 export type ClaimTopic = 'price' | 'change' | 'funding' | 'unlock' | 'tvl' | 'listing';
@@ -156,11 +161,17 @@ export interface NotesProvider {
   lookup(query: string): Promise<string | null>;
 }
 
+/** A cross-exchange desk: turns your own carry/hedge words into a card (decision or info). */
+export interface DeskProvider {
+  card(d: Extract<Detection, { kind: 'desk' }>, nowMs: number): Promise<Card | null>;
+}
+
 export interface ContextProviders {
   market?: MarketProvider;
   positions?: PositionProvider;
   facts?: FactProvider;
   notes?: NotesProvider;
+  desk?: DeskProvider;
 }
 
 /* ------------------------------------------------------------------ */

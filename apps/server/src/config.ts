@@ -84,11 +84,23 @@ export function loadConfig() {
       cooldownMs: num('ACTION_COOLDOWN_MS', 3000),
     },
 
-    /** Hyperliquid TESTNET through an API wallet (trades, cannot withdraw). Tried first when set. */
+    /**
+     * Hyperliquid. A TESTNET API wallet trades (it cannot withdraw) and is tried first.
+     * A MAINNET one is only ever read: taps fill on paper against the live mainnet book.
+     */
     hyperliquid: {
       agentKey: env('HYPERLIQUID_TESTNET_AGENT_KEY'),
       /** The account holding the positions; looked up from the API wallet when unset. */
       account: env('HYPERLIQUID_TESTNET_ACCOUNT'),
+      /**
+       * Your MAINNET API wallet key. EYELINE only derives its address from it (to
+       * find your account) and never hands it to a signer: nothing is signed for mainnet.
+       */
+      apiWalletKey: env('HYPERLIQUID_API_WALLET_PRIVATE_KEY'),
+      /** Or just your mainnet account's address: the same read-only mode with no key on disk. */
+      mainnetAccount: env('HYPERLIQUID_MAINNET_ACCOUNT'),
+      /** Paper balance (USDC) for fills on the mainnet book; `npm run testnet:seed reset` starts over. */
+      paperUsd: num('HL_PAPER_USD', 1000),
     },
 
     /** Bybit AI sub-account on the testnet (npm run bybit:login). Used before Binance when set. */
@@ -98,6 +110,26 @@ export function loadConfig() {
       /** Account endpoints: Bybit testnet or demo trading only. */
       base: env('BYBIT_TESTNET_BASE') ?? 'https://api-testnet.bybit.com',
       subUid: env('BYBIT_TESTNET_SUB_UID'),
+    },
+
+    /** EYELINE Desk: cross-exchange funding carry (public data from 5 venues; legs on testnets or paper twins). */
+    desk: {
+      enabled: !flag('DESK_OFF'),
+      /** Notional per leg offered on the lens. */
+      legUsd: num('DESK_LEG_USD', 200),
+      /** Hard cap per leg, whatever was said or swiped. */
+      maxLegUsd: num('DESK_MAX_LEG_USD', 500),
+    },
+
+    /** Deribit TESTNET (test.deribit.com) API key for real desk legs; without it Deribit legs trade on paper. */
+    deribit: {
+      clientId: env('DERIBIT_TESTNET_CLIENT_ID'),
+      clientSecret: env('DERIBIT_TESTNET_CLIENT_SECRET'),
+    },
+
+    /** The $5/month pilot, sold in the bot as a 30-day Telegram Stars subscription. */
+    pilot: {
+      stars: num('PILOT_STARS', 250),
     },
 
     google: {

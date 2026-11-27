@@ -15,6 +15,7 @@ export function resolveSpeaker(d: Detection, raw: SpeakerRole): SpeakerRole {
       return 'other';
     case 'call':
     case 'manage':
+    case 'desk':
       return 'self';
     case 'followup':
       return REQUEST_RE.test(d.text.toLowerCase()) ? 'other' : 'unknown';

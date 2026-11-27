@@ -9,9 +9,9 @@ import type { Gesture, SpeakerRole } from './types.js';
 export type SessionState = 'idle' | 'live' | 'wrapping';
 /** 'enroll': teaching EYELINE the wearer's voice, or testing it. */
 export type MicMode = 'off' | 'conversation' | 'dictation' | 'enroll';
-export type ViewName = 'book' | 'inbox' | 'brief';
+export type ViewName = 'book' | 'inbox' | 'brief' | 'desk';
 export type InputSource = 'ring' | 'right' | 'left' | 'unknown';
-export type MenuItemId = 'toggle' | 'book' | 'inbox' | 'brief' | 'mute' | 'demo' | 'voice';
+export type MenuItemId = 'toggle' | 'book' | 'inbox' | 'brief' | 'mute' | 'demo' | 'voice' | 'desk' | 'desk_demo';
 
 /** Contextual-menu entries (G2 menu labels are cut at ~16 characters). */
 export const MENU_ITEMS: { id: MenuItemId; itemID: number; label: string }[] = [
@@ -22,6 +22,8 @@ export const MENU_ITEMS: { id: MenuItemId; itemID: number; label: string }[] = [
   { id: 'mute', itemID: 5, label: 'Mute 10 min' },
   { id: 'demo', itemID: 6, label: 'Cafe demo' },
   { id: 'voice', itemID: 7, label: 'My voice' },
+  { id: 'desk', itemID: 8, label: 'My desk' },
+  { id: 'desk_demo', itemID: 9, label: 'Desk demo' },
 ];
 
 export type ToGlasses =

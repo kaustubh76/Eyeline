@@ -31,6 +31,15 @@ const demoHint = config.forceMock
     ? ` -> ${configured.join(', ')} failed the self-check: see notes below`
     : ' -> for real testnet orders set HYPERLIQUID_TESTNET_AGENT_KEY (an API wallet), run npm run bybit:login, or set BINANCE_TESTNET_API_KEY/SECRET';
 line(!s.exchange.demo && check.ok && !check.todo, 'exchange', `${s.exchange.venue} | ${check.lines.join(' | ')}${s.exchange.demo ? demoHint : check.todo ? ` -> ${check.todo}` : ''}`);
+if (s.desk) {
+  // EYELINE Desk: public funding data from each venue (read-only), and which legs trade for real.
+  await s.desk.board.refresh();
+  for (const h of s.desk.board.health()) line(h.up, `desk ${h.label}`, h.up ? `${h.markets} perps${h.fundingOnly ? ` | funding only (${h.source}) - shown, never a leg` : ''}` : `unreachable from this network: ${h.lastError ?? 'no answer'}`);
+  const real = s.desk.realLegs();
+  line(real.length > 0, 'desk legs', `${real.length ? real.join(' + ') : 'none'} real | every other venue trades on its paper twin${config.deribit.clientId ? '' : ' | for a real Deribit leg: test.deribit.com API key -> DERIBIT_TESTNET_CLIENT_ID/SECRET'}`);
+  const exp = s.desk.experiment();
+  if (exp) line(true, 'desk experiment', `${exp.tag}: ${s.desk.openPairs().filter((p) => p.tag === exp.tag).length}/${exp.n} pairs open | npm run desk:run -- --status`);
+}
 const dg = config.stt.deepgramKey ? await checkDeepgramKey(config.stt.deepgramKey) : null; // read-only: no audio sent
 if (dg) line(dg.ok, 'speech-to-text', `${s.sttName()} | ${dg.detail}${config.stt.whisper ? ' | local Whisper as fallback' : ''}`);
 else line(s.sttName() !== 'none', 'speech-to-text', s.sttName() !== 'none' ? s.sttName() : config.stt.whisper ? 'local Whisper unavailable: npm install --include=optional, or set DEEPGRAM_API_KEY' : 'off: set WHISPER=1 (local, free) or DEEPGRAM_API_KEY');

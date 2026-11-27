@@ -148,6 +148,34 @@ describe('Wearer + Registry', () => {
     w.dispose();
   });
 
+  it('a slow brief on connect never covers a conversation that started meanwhile', async () => {
+    const agenda = s.agenda;
+    const original = agenda.nextMeeting;
+    let release!: () => void;
+    const held = new Promise<void>((r) => (release = r));
+    let calls = 0;
+    agenda.nextMeeting = async () => {
+      if (++calls === 1) await held; // only the greeting's brief is slow (venue positions, calendar...)
+      return original.call(agenda);
+    };
+    try {
+      const reg = new Registry(s, 60_000);
+      const g = glasses();
+      const w = reg.attach('device-slow-brief', {}, g.send, { fresh: true });
+      await liveSession(w); // the wearer starts talking before the brief is ready
+      const during = g.last()?.title;
+      expect(during).toBeTruthy();
+      release();
+      await new Promise((r) => setTimeout(r, 50));
+      expect(g.last()?.title).toBe(during);
+      expect(g.frames().some((f) => f?.kind === 'brief')).toBe(false);
+      await w.stop();
+      w.dispose();
+    } finally {
+      agenda.nextMeeting = original;
+    }
+  });
+
   it('every gesture gets visible feedback, even with nothing on the lens', async () => {
     const reg = new Registry(s, 60_000);
     const g = glasses();

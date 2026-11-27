@@ -6,7 +6,8 @@ import { loadRecaps, Nudges } from './delivery.js';
 import { BinanceFutures, TESTNET_CANDIDATES } from './exchange/binance.js';
 import { BybitTestnet } from './exchange/bybit.js';
 import { DemoExchange } from './exchange/demo.js';
-import { HyperliquidTestnet } from './exchange/hyperliquid.js';
+import { addressOf, HyperliquidTestnet } from './exchange/hyperliquid.js';
+import { HyperliquidPaper } from './exchange/hyperliquid-paper.js';
 import type { Exchange } from './exchange/types.js';
 import { FactChecker, loadUnlocks } from './facts.js';
 import { AgendaChain, LocalAgenda, type AgendaSource } from './integrations/agenda.js';
@@ -22,6 +23,13 @@ import { buildSources, SnapshotSource, TestnetSource } from './market/sources.js
 import type { Recap } from './recap.js';
 import { Store } from './store.js';
 import { VoicePrints } from './voice-store.js';
+import { Desk } from './desk/desk.js';
+import { buildBoard } from './desk/feeds.js';
+import { HyperliquidLeg } from './desk/legs.js';
+import { hourly, per8hPct } from './desk/carry.js';
+import { VENUE_LABEL } from './desk/types.js';
+import { DeribitTestnet } from './exchange/deribit.js';
+import { Journal } from './journal.js';
 
 export interface Services {
   config: Config;
@@ -46,6 +54,10 @@ export interface Services {
   sttName: () => string;
   /** Voice separation: the local speaker model (loaded on first use) and the stored voiceprints. */
   voice: VoiceService;
+  /** EYELINE Desk (null when DESK_OFF=1). Started by the server, not here. */
+  desk: Desk | null;
+  /** The hash-chained decision journal (.data/journal). */
+  journal: Journal;
   log: (m: string) => void;
   /** Resolves when background setup (exchange detect, Whisper load, Telegram login) settled. */
   ready: Promise<void>;
@@ -152,9 +164,10 @@ export async function buildServices(config: Config, rootDir: string, log: (m: st
   }
 
   /**
-   * Testnet venues in a fixed order - Hyperliquid API wallet, Bybit AI
-   * sub-account, Binance - else the labelled demo book. A venue is used only
-   * when its self-check passes (keys valid, trading not blocked).
+   * Venues in a fixed order - Hyperliquid testnet API wallet, Hyperliquid paper
+   * (a mainnet API wallet, read-only), Bybit AI sub-account, Binance testnet -
+   * else the labelled demo book. A venue is used only when its self-check
+   * passes (keys valid, trading not blocked, the book reachable).
    */
   const pickExchange = async () => {
     if (config.forceMock) return;
@@ -162,6 +175,15 @@ export async function buildServices(config: Config, rootDir: string, log: (m: st
     const { hyperliquid: hl, bybit, binance } = config;
     const candidates: { name: string; detail?: string; make: () => Promise<Exchange | null> }[] = [];
     if (hl.agentKey) candidates.push({ name: 'Hyperliquid', make: async () => new HyperliquidTestnet({ privateKey: hl.agentKey!, account: hl.account, ...limits }) });
+    // A MAINNET API wallet (or just the account's address) is only read: taps fill on
+    // paper against the live mainnet book. Only the key's address leaves this line.
+    if (hl.apiWalletKey || hl.mainnetAccount) {
+      candidates.push({
+        name: 'Hyperliquid paper',
+        make: async () =>
+          new HyperliquidPaper({ store, signer: hl.apiWalletKey ? addressOf(hl.apiWalletKey) : undefined, account: hl.mainnetAccount, startUsd: hl.paperUsd, ...limits, log }),
+      });
+    }
     if (bybit.key && bybit.secret) {
       candidates.push({ name: 'Bybit', detail: bybit.subUid ? ` (AI sub-account ${bybit.subUid})` : '', make: async () => new BybitTestnet({ apiKey: bybit.key!, apiSecret: bybit.secret!, base: bybit.base, ...limits }) });
     }
@@ -195,8 +217,35 @@ export async function buildServices(config: Config, rootDir: string, log: (m: st
     }
   };
 
+  /* EYELINE Desk: board of 5 venues (public data), pairs on testnets or paper twins, the decision journal */
+  const journal = new Journal(store.path('journal'));
+  const desk = config.desk.enabled
+    ? new Desk(buildBoard({ log, historyDir: store.path('funding') }), store, journal, { log, sizeUsd: config.desk.legUsd, maxLegUsd: config.desk.maxLegUsd })
+    : null;
+  if (desk) {
+    // Funding claims are checked against every live venue on the board (real data only; the demo keeps its own checker).
+    facts.useFundingBoard((symbol) => desk.board.tickersFor(symbol).map((t) => ({ venue: VENUE_LABEL[t.venue], pct8h: per8hPct(hourly(t)) })));
+  }
+  const deskLegs = async () => {
+    if (!desk) return;
+    if (exchange instanceof HyperliquidTestnet) desk.setReal('hyperliquid', new HyperliquidLeg(exchange));
+    const { clientId, clientSecret } = config.deribit;
+    if (clientId && clientSecret) {
+      const d = new DeribitTestnet({ clientId, clientSecret, maxNotionalUsd: config.desk.maxLegUsd });
+      const check = await d.selfCheck();
+      log(`desk: ${check.lines.join(' | ')}${check.todo ? ` | TODO: ${check.todo}` : ''}`);
+      if (check.ok) desk.setReal('deribit', d);
+    }
+  };
+
   const ready = (async () => {
-    const jobs: Promise<unknown>[] = [market.warm(), pickExchange().catch((e) => log(`exchange: ${(e as Error).message}`))];
+    const jobs: Promise<unknown>[] = [
+      market.warm(),
+      pickExchange()
+        .catch((e) => log(`exchange: ${(e as Error).message}`))
+        .then(() => deskLegs())
+        .catch((e) => log(`desk: ${(e as Error).message}`)),
+    ];
     if (tgUser) jobs.push(tgUser.start().catch((e) => log(`telegram account: ${(e as Error).message}`)));
     if (whisper) jobs.push(whisper);
     await Promise.all(jobs);
@@ -256,6 +305,8 @@ export async function buildServices(config: Config, rootDir: string, log: (m: st
     makeStt,
     sttName: () => sttName,
     voice,
+    desk,
+    journal,
     log,
     ready,
   };

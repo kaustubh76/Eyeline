@@ -140,6 +140,40 @@ function sideOf(lower: string): { side: Side; index: number } | undefined {
   return undefined;
 }
 
+const CARRY_WORD = /\b(carry|carry trade|basis trade|funding trade|funding arb|funding arbitrage|delta[- ]neutral)\b/;
+const CARRY_OPEN = /\b(put on|putting on|open|opening|start|starting|run|running|do|doing|take|taking|set up|setting up|get into|getting into|go into|going into)\b/;
+const CARRY_CLOSE = /\b(unwind|unwinding|close|closing|take off|taking off|exit|exiting|kill|killing|get out of|getting out of|stop|stopping)\b/;
+const HEDGE_RE = /\b(hedge|hedging|hedge out|hedged out)\b/;
+/** "put on the SOL carry" works without "I": the imperative is the wearer talking to their own desk. */
+const IMPERATIVE_DESK = /^\s*(put on|open|unwind|close|hedge|start|run|kill)\b/;
+
+/** "200 a leg", "$300 per leg", "500 each side" -> 200 / 300 / 500 (USD per leg). */
+function perLegUsd(lower: string): number | undefined {
+  const m = /\$?\s?(\d[\d,]*(?:\.\d+)?)\s?(k)?\s?(dollars?|usd|bucks)?\s?(a|per|each)\s?(leg|side)\b|\b(\d[\d,]*)\s?(k)?\s?(dollars?|usd)?\s?each\b/.exec(lower);
+  if (!m) return undefined;
+  const raw = (m[1] ?? m[6] ?? '').replace(/,/g, '');
+  const n = Number(raw) * (m[2] || m[7] ? 1000 : 1);
+  return Number.isFinite(n) && n > 0 ? n : undefined;
+}
+
+function deskIntent(lower: string, firstPerson: boolean, negated: boolean, question: boolean): { op: 'open' | 'close' | 'hedge'; index: number; usd?: number; fraction?: number } | null {
+  if (negated || question || !firstPerson) return null;
+  const carry = CARRY_WORD.exec(lower);
+  if (carry) {
+    const close = CARRY_CLOSE.exec(lower);
+    const open = CARRY_OPEN.exec(lower);
+    if (close && (!open || close.index <= open.index)) return { op: 'close', index: carry.index };
+    if (open) return { op: 'open', index: carry.index, usd: perLegUsd(lower) };
+    return null;
+  }
+  const hedge = HEDGE_RE.exec(lower);
+  if (hedge) {
+    const f = fractionOf(lower);
+    return { op: 'hedge', index: hedge.index, fraction: f.explicit ? f.fraction : 1 };
+  }
+  return null;
+}
+
 /** Fraction of a position the speaker means, parsed before deciding trim vs close. */
 export function fractionOf(lower: string): { fraction: number; explicit: boolean } {
   const pct = /(\d{1,3}(?:\.\d+)?)\s?(%|percent)/.exec(lower);
@@ -191,6 +225,15 @@ export function detect(text: string, speaker: SpeakerRole): Detection[] {
     const negated = NEGATION.test(lower);
     const intentText = lower.replace(IDIOMS, (m) => ' '.repeat(m.length));
 
+    // A cross-exchange carry or hedge, in the speaker's own words. Checked before
+    // trims and calls: "close the SOL carry" is a two-leg close, not a position close.
+    const desk = deskIntent(lower, firstPerson || IMPERATIVE_DESK.test(lower), negated, s.question);
+    if (desk) {
+      const symbol = assetFor(assets, desk.index) ?? primary;
+      out.push({ kind: 'desk', op: desk.op, symbol, usd: desk.usd, fraction: desk.fraction, speaker, text: s.text });
+      continue;
+    }
+
     // Managing an existing position ("I'm going to trim half my SOL", "close half my ETH")
     const manage = MANAGE_RE.exec(intentText);
     if (manage && firstPerson && !negated && !s.question) {
@@ -241,7 +284,7 @@ function detectClaim(text: string, lower: string, symbol: string): ClaimNoSpeake
   if (/\bfunding\b/.test(lower)) {
     let sign: 1 | -1 | undefined;
     if (/\bnegative\b|flipped (red|negative)|shorts? (are )?paying/.test(lower)) sign = -1;
-    else if (/\bpositive\b|longs? (are )?paying|\bhigh\b|\bexpensive\b/.test(lower)) sign = 1;
+    else if (/\bpositive\b|longs? (are )?paying|\bhigh\b|\bexpensive\b|\b(crazy|insane|wild|huge|massive|elevated)\b|through the roof/.test(lower)) sign = 1;
     const pct = findNumbers(lower).find((n) => n.percent);
     if (pct && sign === undefined) sign = /-\s?\d/.test(lower) ? -1 : 1;
     if (sign !== undefined) return { kind: 'claim', topic: 'funding', symbol, sign, value: pct?.value, text };

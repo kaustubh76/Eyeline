@@ -412,6 +412,34 @@ export class HyperliquidTestnet implements Exchange {
     }
   }
 
+  /**
+   * A market (IOC) order for an exact number of coins: one leg of a desk pair,
+   * where both legs must hold the same quantity. Capped like every open.
+   */
+  async marketQty(symbol: string, isBuy: boolean, coins: number, o: { reduceOnly?: boolean; clientOrderId?: string } = {}): Promise<{ ok: boolean; qty: number; avgPx?: number; oid?: number; error?: string }> {
+    try {
+      const a = await this.asset(symbol);
+      const size = roundDown(coins / a.mult, a.szDecimals);
+      if (size <= 0) return { ok: false, qty: 0, error: 'size below the minimum lot' };
+      if (!o.reduceOnly && size * a.mark > this.o.maxNotionalUsd * 1.01) return { ok: false, qty: 0, error: `above the $${this.o.maxNotionalUsd} cap` };
+      if (!o.reduceOnly) await this.ensureLeverage(a);
+      const status = await this.place({
+        a: a.index,
+        b: isBuy,
+        p: hlPrice(a.mark * (isBuy ? 1 + this.slip : 1 - this.slip), a.szDecimals),
+        s: toWire(size),
+        r: Boolean(o.reduceOnly),
+        t: { limit: { tif: 'Ioc' } },
+        ...(o.clientOrderId ? { c: hlCloid(o.clientOrderId) } : {}),
+      });
+      const filled = typeof status === 'object' ? status.filled : undefined;
+      if (!filled) return { ok: false, qty: 0, error: statusError(status) };
+      return { ok: true, qty: Number(filled.totalSz) * a.mult, avgPx: Number(filled.avgPx) / a.mult, oid: filled.oid };
+    } catch (e) {
+      return { ok: false, qty: 0, error: shortError(e) };
+    }
+  }
+
   /** Cross leverage set once per coin; if the venue refuses (an isolated position), report what it uses. */
   private async ensureLeverage(a: AssetInfo): Promise<number | undefined> {
     const want = Math.max(1, Math.min(Math.round(this.o.leverage ?? 3), a.maxLeverage || 50));

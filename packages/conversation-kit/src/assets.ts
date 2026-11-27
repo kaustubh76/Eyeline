@@ -69,6 +69,7 @@ export const TRADING_CONTEXT = new Set([
   'tvl', 'listing', 'listed', 'airdrop', 'stop', 'entry', 'leverage', 'bid', 'ask', 'holders',
   'mcap', 'marketcap', 'fdv', 'staking', 'staked', 'rally', 'rallied', 'breakout', 'support',
   'resistance', 'ath', 'trading', 'longed', 'shorted', 'onchain', 'dex', 'cex', 'trim', 'exposure',
+  'carry', 'hedge', 'hedging', 'unwind', 'leg', 'legs', 'basis',
 ]);
 
 const BY_SYMBOL = new Map(ASSETS.map((a) => [a.symbol, a]));
@@ -95,7 +96,7 @@ export function fromPerpSymbol(perp: string): string {
 }
 
 /** The words EYELINE's cues hinge on; misheard, they lose a card ("trim" -> "try"). */
-const STT_ACTION_TERMS = ['trim', 'take profit', 'stop loss', 'funding', 'shorts', 'longs', 'unlock', 'liquidation', 'leverage', 'perps'];
+const STT_ACTION_TERMS = ['trim', 'take profit', 'stop loss', 'funding', 'shorts', 'longs', 'unlock', 'liquidation', 'leverage', 'perps', 'carry', 'hedge', 'unwind'];
 
 /**
  * Vocabulary to boost in speech-to-text (Deepgram keyterm prompting): the

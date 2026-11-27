@@ -1,17 +1,52 @@
 # EYELINE
 
-**Keep eye contact. Your book, the facts and your follow-ups stay in your line of sight.**
+**Earn the funding spread across five exchanges and never lose one leg of the hedge, from your glasses, even mid-meeting.**
 
-EYELINE is a conversation copilot for people who talk about money for a living — fund managers, BD leads, traders, KOLs — on **Even Realities G2**. You keep looking at the person across the table. When a coin comes up, your position is on the lens. When someone states something checkable, it is checked against live market data. When *you* say "I'll trim half my SOL", one tap does it on a testnet exchange (Hyperliquid, Bybit or Binance). When the meeting ends, the recap is in Telegram and your follow-up to them is one tap away — sent from your own Telegram account.
+EYELINE is a cross-exchange funding desk and a conversation copilot for crypto professionals on **Even Realities G2**.
 
-| ![decision](docs/lens/trim.png) | ![fact check](docs/lens/fact-check.png) | ![recap](docs/lens/recap.png) |
+- **The desk:** it watches funding on **Binance, Bybit, OKX, Hyperliquid and Deribit**, prices every pair after fees and slippage, opens both legs with one tap, and interrupts you when one leg of a hedge nears its own liquidation while the other leg sits safe. Single-venue tools cannot see that moment.
+- **The copilot:** in the room it keeps your eyes on the person. Your position, live fact checks and your own trades are one glance and one tap away, and the follow-up goes out on Telegram as you.
+
+| ![leg guard](docs/lens/guard.png) | ![pair decision](docs/lens/pair.png) | ![both legs trimmed](docs/lens/guard-done.png) |
 |---|---|---|
-| Your own words become a framed decision. Swipe to resize, tap to confirm. | A claim contradicted by **live** data, with its source. | The recap: what happened and what you owe. |
+| **The leg guard:** one leg is 7% from its liquidation while the other is in profit. One tap trims **both**. | A framed two-leg decision. Swipe for size; both venues are named. | Both legs trimmed together: the hedge stays a hedge. |
+| ![decision](docs/lens/trim.png) | ![fact check](docs/lens/fact-check.png) | ![recap](docs/lens/recap.png) |
+| In a meeting, your own words become a framed decision. | A claim contradicted by **live** data, with its source. | The recap: what happened and what you owe. |
 
-*Real frames from the Even Hub simulator (576×288), captured by `npm run e2e:sim`.*
+*Real frames from the Even Hub simulator (576×288), captured by `node apps/glasses/scripts/sim-desk.mjs` and `npm run e2e:sim`. The guard frame comes from the desk demo's scripted price shock, and the lens labels it DEMO PRICE.*
 
 > Built for **Heads Up** (Even Realities × TVM Ventures × Daos Hub).
-> Tracks: **03 · Exchanges & Stocks** (Hyperliquid / Bybit / Binance testnet) + **01 · Messaging** (Telegram) — one flow from a spoken intent to an order to a follow-up DM. Entered for **Best Telegram integration**.
+> Tracks: **03 · Exchanges & Stocks** (funding board across Binance, Bybit, OKX and Deribit, Coinbase's derivatives venue, plus Hyperliquid; legs on testnets or paper twins against live books) + **01 · Messaging** (Telegram: desk alerts, `/desk`, `/carry`, `/journal`, the $5 pilot in Stars, recaps and follow-ups sent as you). Entered for **Best Telegram integration**.
+> **The business case: [docs/BUSINESS.md](docs/BUSINESS.md)** (eight decisions, revenue, proof, hard questions).
+
+---
+
+## The desk
+
+Market-neutral carry is crypto's most durable trading income: short the perp where funding is highest, long it where funding is lowest, and collect the difference. Careful operators net roughly 8–15% APR. The edge lives across venues that pay funding on different clocks: Hyperliquid every hour, Binance, Bybit and OKX every 4 or 8 hours per coin, Deribit continuously. The people who run it spend their days in meetings. Money leaks in three places:
+
+- **A flip noticed late:** you pay funding instead of earning it.
+- **One leg liquidated while its hedge is fine:** margin is siloed per exchange.
+- **One leg filled, the other not**, when acting from a phone.
+
+| Moment | The lens | One tap |
+|---|---|---|
+| A carry clears the bar: net ≥ 15% APR over a 7-day hold after fees, slippage and entry basis; breakeven ≤ 72 h; the 24 h settled spread confirms it | `SOL CARRY +26% APR NET` · `short Bybit +0.031%/8h \| long HL -0.004%/8h` · `gross 31% \| breakeven 19h \| 24h paid 28%` | brings up the framed decision |
+| You decide (tap, or say "put on the SOL carry, 200 a leg") | framed `▶ OPEN SOL CARRY $200/LEG?` · `short Deribit testnet \| long HL testnet` | `SENDING 2 LEGS` (1.2 s to cancel), then `DONE: SOL PAIR OPEN` with both fills and the entry basis |
+| A leg nears its own liquidation (attention < 15%; **< 8% interrupts, even mid-meeting**) | framed `▶ SOL SHORT LEG 7% FROM LIQ` · the leg's venue, liquidation, mark · `HL leg +$48, safe` | trims **both** legs 25% (swipe: 50%, close), so the hedge stays a hedge |
+| The carry flips (predicted < −5% APR, or negative for 2 settlements) | framed `SOL CARRY FLIPPED -6% APR` · `held 2d \| net +$37` | unwinds both legs |
+| Swipe on an empty lens | `DESK 3 pairs \| +$12.40 today` · one line per pair, nearest to liquidation first | — |
+
+**Both legs or none.** The thinner leg goes first. If the second leg fails, the first is unwound at once. If the unwind fails too, `UNHEDGED` goes to the lens and Telegram, never silently. Funding is booked from each venue's **settled** funding history, so the numbers are what the venues actually paid.
+
+**Where legs trade.** Real legs go to the Hyperliquid testnet (API wallet) and the Deribit testnet. Every other venue trades on a **paper twin** that fills by walking that venue's live public order book at its taker fee. Venues that don't answer from your network are shown as down and routed around, never circumvented.
+
+**The live paper desk.** Since 2026-11-26 07:00 UTC the engine has run one fixed rule (top carries that clear the bar, $1,000/leg, held until a flip or the guard), and every event is journaled.
+- **Day one:** it picked **stock perps** between Binance and Bybit, among them SK Hynix. Track 03 is literally Exchanges & Stocks.
+- **That night it lived the problem EYELINE exists for.** EVAA fell by a third, and the guard went urgent at 02:56 UTC. In the 03:10 five-minute candle, Bybit's mark crossed the long leg's liquidation price while its hedge was fine.
+- **Nobody was there to tap,** and the experiment's code didn't yet act on its own rule. We fixed that and booked the loss.
+
+`npm run desk:run -- --status` shows it; the full record, with both fixes disclosed, is in [docs/BUSINESS.md](docs/BUSINESS.md) section 7.
 
 ---
 
@@ -45,9 +80,9 @@ Gestures work identically on the G2 temples, the R1 ring and the simulator (whic
 |---|---|---|---|
 | **Tap** | confirm | save to recap | live: status ping · idle: brief, tap again to start |
 | **Double tap** | cancel (within 1.2 s after a confirm: stop it) | hide | system exit dialog (ends the conversation with a recap) |
-| **Swipe ▲▼** | change the size (25/33/50/75/100%, $50–$500) or the reply | — | views: Book → Telegram → Brief |
+| **Swipe ▲▼** | change the size (25/33/50/75/100%, $50–$500 per order, $100–$500 per leg) or the reply | — | views: Book → Desk → Telegram → Brief |
 | **Hold** | on a Telegram card: speak your reply, release to finish | in a conversation: bookmark | — |
-| **Tap, then hold** | the G2 menu: Start/end · My book · Telegram · Next meeting · Mute 10 min · Cafe demo · My voice | | |
+| **Tap, then hold** | the G2 menu: Start/end · My book · Telegram · Next meeting · Mute 10 min · Cafe demo · My voice · My desk · Desk demo | | |
 
 Speech proposes; only a tap acts — and only on the card you actually saw (see Safety).
 
@@ -64,6 +99,12 @@ npm run demo
 
 Replays the café meeting through the real pipeline — detection, live prices from real venues, fact checks, card pacing, the confirm checks, the orders (demo book) and the recap. Only speech-to-text is replaced by the script; the terminal prints each lens frame.
 
+```bash
+npm run desk                     # the live funding board across 5 venues and the best carries (read-only, no keys)
+npm run desk:run -- --status     # the paper desk: pairs, funding booked, fees, net, distance to liquidation
+npm run journal:verify           # the decision journal's hash chain, day by day
+```
+
 ### 2. In the Even Hub simulator
 
 ```bash
@@ -73,7 +114,7 @@ npm run dev:glasses         # Vite on :5173
 npm run sim                 # Even Hub simulator, pointed at the dev server
 ```
 
-Pair on the phone screen (server URL + code; the device keeps a token afterwards), then **Start conversation** to talk (local Whisper, no key needed) or pick **Cafe demo** from the glasses menu — the demo waits for *your* taps. `npm run e2e:sim` drives the same flow automatically through the simulator's automation API.
+Pair on the phone screen (server URL + code; the device keeps a token afterwards), then **Start conversation** to talk (local Whisper, no key needed) or pick **Cafe demo** from the glasses menu — the demo waits for *your* taps. **Desk demo** opens a pair, then a scripted price shock (labelled DEMO on the lens) walks the short leg to 7% from liquidation so the guard fires; it waits for your taps too. `npm run e2e:sim` and `node apps/glasses/scripts/sim-desk.mjs` drive both flows automatically through the simulator's automation API.
 
 ### 3. On G2
 
@@ -91,17 +132,21 @@ Everything is optional; anything not configured is skipped cleanly and the lens 
 | Service | What it does | Setting |
 |---|---|---|
 | **Hyperliquid** testnet through an **API wallet** | your positions, reduce-only trims, capped opens with a protective stop; tried first when set | `HYPERLIQUID_TESTNET_AGENT_KEY` (the account is looked up from it) |
+| **Hyperliquid paper** (a **mainnet** API wallet, read-only) | your real account shown read-only; every tap fills on paper against the live mainnet book (`HL paper` on the lens); never signs | `HYPERLIQUID_API_WALLET_PRIVATE_KEY`, or just `HYPERLIQUID_MAINNET_ACCOUNT` |
 | **Bybit** testnet **AI sub-account** (Agent Connect OAuth) | the same; the boot self-check detects Bybit's regional block (10024) and moves on | `npm run bybit:login` → `BYBIT_TESTNET_API_KEY/SECRET` |
 | **Binance** USD-M futures **testnet / demo trading** | the same | `BINANCE_TESTNET_API_KEY/SECRET` (base auto-detected) |
 | Market data: Binance futures → **Bybit** → **Hyperliquid** → Binance spot | prices, 24h change, funding — for cards and verdicts | `MARKET_SOURCES` (no keys) |
-| **Telegram bot** | recaps with a one-tap follow-up button, `/book`, `/last`, `/mute`, `/forget`, the 24 h nudge | `TELEGRAM_BOT_TOKEN` (send `/start` once) |
+| **Desk board**: Binance, Bybit, OKX, Hyperliquid, Deribit | funding, prices and books for the carry engine; unreachable venues shown as down | nothing (public data); `DESK_LEG_USD` (200), `DESK_MAX_LEG_USD` (500), `DESK_OFF=1` |
+| **Deribit testnet** (Coinbase's derivatives venue) | real desk legs on linear USDC perpetuals | `DERIBIT_TESTNET_CLIENT_ID/SECRET` (test.deribit.com → API) |
+| **Coinbase wallet** (CDP, Base Sepolia testnet) | pins the decision journal's head hashes on chain every 15 min when it changed, so the record is dated, not only chained; `npm run journal:proof` checks every anchor with no keys; a Coinbase policy locks the wallet to anchors | `COINBASE_API_KEY_ID/SECRET` (IPv4 allowlist, if set), `CDP_WALLET_SECRET`, then `npm run wallet:setup` and `npm run journal:anchor -- --watch` |
+| **Telegram bot** | recaps with a one-tap follow-up button, `/book`, `/last`, `/mute`, `/forget`, the 24 h nudge; desk alerts, `/desk`, `/carry`, `/journal` (CSV), `/pilot` (30-day Stars subscription) | `TELEGRAM_BOT_TOKEN` (send `/start` once); `PILOT_STARS` (250) |
 | **Telegram account** (MTProto) | messages from chats you pick on the lens; replies and the follow-up DM sent as you | `TELEGRAM_API_ID/HASH`, `npm run telegram:login`, `TELEGRAM_WATCH` |
 | **Local Whisper** (default) · Deepgram · OpenAI | speech-to-text | nothing · `DEEPGRAM_API_KEY` · `OPENAI_API_KEY` |
 | **Voice separation** (local speaker model) | tells your voice from theirs once you taught it (menu > **My voice**, 3 lines read aloud) | nothing (`VOICE_ID=0` turns it off) |
 | Google Calendar / Gmail · Notion | brief from your calendar, follow-up draft to the attendee, reminders · notes and recap pages | `GOOGLE_*` · `NOTION_*` |
 | Local alternatives | notes per coin/person (with Telegram handle), agenda | `data/notes.json`, `data/agenda.json` (see `*.example.json`) |
 
-The first venue whose self-check passes is used (keys valid, orders not blocked); with none, the lens labels the book DEMO. `npm run testnet:seed` opens a small SOL long on that venue so the café demo has a real position to trim.
+The first venue whose self-check passes is used (keys valid, orders not blocked); with none, the lens labels the book DEMO. `npm run testnet:seed` opens a small SOL long on that venue so the café demo has a position to trim (`npm run testnet:seed reset` first starts a fresh HL paper book); start the server with `DEMO_EXCHANGE=live` for the café demo to use it.
 
 ---
 
@@ -126,18 +171,25 @@ flowchart LR
 ```
 
 - **Deterministic first.** Detection is rule-based (no model in the loop), so a card follows the sentence within the STT latency. It handles decimals, "close half", past tense ("I bought SOL in 2023" never becomes a trade), idioms ("as long as SOL holds"), the coin nearest the verb, and who owes each follow-up.
-- **Who is talking: our own voice separation.** G2 doesn't reliably say (its `speakerRole` is an app-side guess; the simulator always sends `unknown`), so EYELINE learns *your* voice once — menu › **My voice**, three trading lines read aloud, each checked on the lens — and a local speaker model (WeSpeaker ResNet34, int8, the same transformers.js runtime as local Whisper) scores speech *while it is spoken*, chunk by chunk, against that voiceprint. Clear verdicts label the sentence (You / Rahul); unsure or mixed ones fall back to the G2 role, then the grammar ("are *you* still long?" is them, "*I'll* trim" is you). **Voice can only veto a trade card, never add one** — a truth table over every G2 role × verdict × sentence kind is in the tests. Measured on 24 synthesized two-person dialogues: trade cards for the *other* person's "I'll trim / I'm going long" fell from 48 to 1, and all 48 of yours were still offered (with local Whisper's own sentence cuts, quick turn changes merged into one sentence are left to the grammar). Method, privacy and every number: [docs/VOICE.md](docs/VOICE.md).
+- **Who is talking: our own voice separation.** G2 doesn't reliably say (its `speakerRole` is an app-side guess; the simulator always sends `unknown`), so EYELINE learns *your* voice once — menu › **My voice**, three trading lines read aloud, each checked on the lens — and a local speaker model (WeSpeaker ResNet34, int8, the same transformers.js runtime as local Whisper) scores speech *while it is spoken*, chunk by chunk, against that voiceprint. Clear verdicts label the sentence (You / Rahul); unsure or mixed ones fall back to the G2 role, then the grammar ("are *you* still long?" is them, "*I'll* trim" is you). **Voice can only veto a trade card, never add one** — a truth table over every G2 role × verdict × sentence kind is in the tests. Measured on 24 synthesized two-person dialogues: trade cards for the *other* person's "I'll trim / I'm going long" fell from 48 to 1, and all 48 of yours were still offered. Through local Whisper, which first cuts a quick turn change into one sentence per voice, they fell from 4 to 0, with 59 of 59 sentences given to the right person. Method, privacy and every number: [docs/VOICE.md](docs/VOICE.md).
 - **Calm card engine.** One card at a time; non-urgent cards wait; per-coin cooldowns; only urgent cards interrupt; what you just said outranks everything except results; decisions withdraw after 30 s (logged as "offered, not confirmed").
 - **Pixel-exact lens.** Text is fitted with Even's own firmware glyph table (`@evenrealities/pretext`) to 530 px, using only glyphs verified to render on G2 (`▲▼●▶…`). Each card change is one atomic page rebuild; status changes are one text upgrade; writes are serialized with timeouts and coalesced latest-wins.
 - **Truth-first market data.** Venues are tried in order with 2 s timeouts and circuit breakers; every field records its source. Testnet funding is a placeholder and snapshots are stale, so they are marked synthetic and **never produce a NO**. (On the network this was built on, `*.binance.com` is DNS-sinkholed; the chain falls through to Bybit and Hyperliquid without stalling a card.)
+- **Cross-exchange desk.**
+  - **Board:** polls each venue's public data every 30 s, each with its own breaker. Binance funding comes from Hyperliquid's `predictedFundings` when binance.com doesn't answer, and is then shown but never used as a leg.
+  - **Carry engine:** pure and deterministic. It normalizes funding per hour (comparing raw 1 h and 8 h rates is the classic bug), walks the live books at your size, and rejects stale data, synthetic data, thin markets and "same ticker, different coin" (prices more than 2% apart).
+  - **Guard:** measures each leg against the nearer of the venue's liquidation price and a 3x margin budget per leg.
+  - Board, engine and guard live in `apps/server/src/desk/`.
 - **Sessions survive the network.** A dropped socket (Wi-Fi blip, backgrounded phone, reloaded WebView) keeps the conversation alive for 2 minutes; the same device reconnects with its token and gets its session, card and mic back. If nobody returns, the conversation ends *with* its recap.
 
 ## Safety and privacy
 
 - **What you see is what you confirm.** A tap carries the id and revision of the card that was on the lens and how long it had been there; the server executes only if it is the card currently shown, unexpired, and seen for ≥ 400 ms. One card can fill once (its id is the client order id).
 - **1.2-second cancel window.** Every order and every Telegram send shows `SENDING … 2x now to cancel` first; opening the G2 menu also cancels.
-- **Testnet only, enforced in code.** Every exchange client refuses to sign for any host except its testnet (or demo trading). On Hyperliquid the signature itself names the testnet, so mainnet would reject it even if a request got there, and EYELINE trades through an API wallet, which can place orders but cannot withdraw. On Bybit it trades an AI sub-account authorized through Bybit's own OAuth, which cannot withdraw or touch your main account. Opens are capped per order and per conversation, with a cooldown; trims are reduce-only; every protective stop is confirmed by the venue, and a stop that fails is shown on the lens — never silently dropped.
-- **No made-up facts.** NO only with real data for the exact claim; otherwise `??`. The demo's unlock list is labelled DEMO DATA on the lens.
+- **Testnet or paper only, enforced in code.** Every exchange client refuses to sign for any host except its testnet (or demo trading). On the Hyperliquid testnet the signature itself names the testnet, so mainnet would reject it even if a request got there, and EYELINE trades through an API wallet, which can place orders but cannot withdraw. A Hyperliquid **mainnet** API wallet is only read: EYELINE shows the account behind it (`npm run doctor`, the boot log) and fills every tap on a paper book against the live mainnet order book, under Hyperliquid's own rules (lot size, the $10 minimum, a 5% IOC band, the 0.045% taker fee, cross margin). That module has no signing code, and its tests fail on any request other than a read of Hyperliquid's public info API. On Bybit it trades an AI sub-account authorized through Bybit's own OAuth, which cannot withdraw or touch your main account. Opens are capped per order and per conversation, with a cooldown; trims are reduce-only; every protective stop is confirmed by the venue, and a stop that fails is shown on the lens — never silently dropped.
+- **Both legs or none.** A pair opens both legs or unwinds the first. An unwind that fails is `UNHEDGED` on the lens and in Telegram. Legs are capped at $500 each whatever was said. **The guard never trades by itself, and Telegram never trades**: money moves only on a lens tap.
+- **Decision journal.** Every offer, tap, refusal, cancel, fill, unwind, guard, flip and funding settlement is appended to a SHA-256 hash chain in `.data/journal/`, with exactly what the lens showed and how long. `npm run journal:verify` catches an edited, deleted or reordered line; `/journal` sends the day as CSV. It stores only your own words. While `npm run journal:anchor -- --watch` runs, its head hashes are pinned on Base Sepolia (a testnet) every 15 minutes when it changed, by EYELINE's Coinbase wallet [`0xc05A…F005`](https://sepolia.basescan.org/address/0xc05A91031e1F580071035573dbb0485B35CDF005). A day rewritten from scratch still passes `journal:verify` but fails `npm run journal:proof`, which also requires every transaction the wallet has sent to be a listed anchor. Anchors date when an entry was written, not when the event happened. A checkable copy is in [docs/proof](docs/proof). A Coinbase policy limits the wallet to 0 ETH transactions to itself on Base Sepolia and refuses every kind of signature; Coinbase's policy simulator accepts an anchor and rejects a payment and message, typed-data and hash signatures. It limits the API key, not the owner of the Coinbase account, so the proof rests on the chain, not on the policy.
+- **No made-up facts.** NO only with real data for the exact claim; otherwise `??`. Funding claims are checked against every live venue: NO only when all of them say the opposite, naming the extremes. The demo's unlock list is labelled DEMO DATA on the lens.
 - **No financial advice.** EYELINE shows your own positions, your own notes and public data. It never suggests a trade; it executes the one *you* said, after your tap.
 - **Your voice.** Teaching EYELINE your voice starts with a tap that is recorded as consent. What is stored is numbers (three 256-d vectors and their centroid), never audio, in `.data/voice/` on your own server, readable by your user only; delete it from the lens or with `/forget voice`. Other people's voices are scored in memory: each chunk's audio (≤ 3 s) is dropped once scored, and the scores when the conversation ends.
 - **Your words, your chats.** The mic is on only during a conversation you start, while you hold to dictate, or while you teach it your voice. Audio is never stored; transcripts are not stored unless `STORE_TRANSCRIPT=1`. Telegram: only chats you pick reach the lens; nothing is sent without a tap; read state is never touched; **message text is never sent to an AI** (Telegram API terms §1.5) — replies come from context-aware defaults computed locally. The API app is registered as "EYELINE (Unofficial)". `/forget` deletes stored recaps.
@@ -146,9 +198,13 @@ flowchart LR
 ## Verify
 
 ```bash
-npm test          # 188 unit tests: kit 88, glasses 15, server 85 (incl. Hyperliquid's official signing vectors and the voice truth table)
+npm test          # 289 unit tests: kit 98, glasses 15, server 176 (incl. Hyperliquid's official signing vectors, the proof that HL paper only ever reads mainnet, the voice truth table, the carry math, both-legs-or-none, and journal tamper checks)
 npm run typecheck
 npm run e2e       # 15 checks over the real WebSocket protocol, incl. a socket killed mid-conversation and resumed
+npm run e2e:desk  # 13 checks: Desk demo over the WebSocket on live books - two-leg decision, fills, guard, trim both, journal verifies
+node apps/glasses/scripts/sim-desk.mjs --lens-dir docs/lens   # 6 checks: the Desk demo on the real glasses runtime, with real taps
+npm run journal:verify     # the decision journal's hash chain, day by day
+npm run journal:proof      # every anchor on Base Sepolia vs the journal: a rewritten day fails even with a consistent new chain
 node apps/server/scripts/e2e.mjs --spawn --whisper   # + real speech through local Whisper (17 checks, macOS)
 node apps/server/scripts/e2e.mjs --spawn --voice     # + teach the server a voice on the lens, then tell it from another (27 checks, macOS, all local)
 npm run voice:eval   # measures voice separation on synthesized voices, fitted on one set and reported on another (docs/VOICE.md)
@@ -163,9 +219,12 @@ Every Even Hub app that listens to conversations needs the same pipeline. The ki
 
 ## Business
 
-- **Who pays:** people whose job is conversations about money — funds, BD, OTC desks, KOLs. They already pay for terminals, Telegram bots and data.
-- **Model:** free core; Pro (~$15/month) for live-position context, Telegram follow-ups and recaps; team plans for funds (shared notes, deal-room recaps); referral revenue on exchange actions where venues allow it.
-- **Why now:** Even opened the Hub to third-party apps in 2026 and is pushing Conversate into high-stakes rooms. EYELINE is the crypto vertical: live data, your book, and acting on it — and the kit makes the next vertical cheaper.
+Full case, sources and hard questions: **[docs/BUSINESS.md](docs/BUSINESS.md)**.
+
+- **Who pays:** crypto professionals who hedge or run carry across exchanges and spend their days in meetings: small desks, fund PMs, treasuries, active traders. Screen-only carry scanners already charge $99–$795 a month.
+- **Price:** a **$5/month pilot**, bought inside Telegram as a 30-day Stars subscription (`/pilot`). It tests willingness to pay, and every purchase is counted in-product.
+- **The line that scales:** exchange broker and builder rebates on every leg. OKX's AI Builder program advertises 35–50%, and Hyperliquid builder codes have paid apps tens of millions. A pair is 4+ fills over its life, so at $1,000/leg rebates already pass the pilot fee. Revenue follows notional, not seats.
+- **Proof, not projections:** a live paper desk run by a fixed rule, journaled and hash-verifiable; a demand survey ([docs/SURVEY.md](docs/SURVEY.md)) reported with real answers only.
 
 ## What existed before Nov 23
 
@@ -186,5 +245,7 @@ Nothing in this repository: all code was written during the build week. It uses 
 - On Android, the Even app may suspend backgrounded WebViews; EYELINE resumes the session on return, but nothing reaches the lens while suspended.
 - Unlock checks need your own `data/unlocks.json` (same shape as the demo file).
 - Bybit refused every order from the account this was built with (regional restriction, 10024); the self-check catches that at boot and EYELINE uses the next venue.
+- From the network this was built on, OKX never answers and binance.com answers only intermittently. The desk shows them as down (Binance funding via Hyperliquid) and trades their legs on paper. The OKX adapter is tested against OKX's documented response shapes.
+- Paper twins fill against live books but don't model queue position or partial fills; real testnet legs (Hyperliquid, Deribit) do. Testnet funding is synthetic, so a pair's funding is booked from mainnet settlements, and the desk says so.
 
 MIT © 2026 Kaushtubh

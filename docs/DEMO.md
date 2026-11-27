@@ -1,33 +1,44 @@
 # Recording the demo video (≤ 3 minutes)
 
-The jury scores usefulness (30%), read & write (25%), execution (20%), display/voice UX (15%) and business/safety (10%). Every shot below maps to one of those. Record in the Even Hub simulator; everything on the lens is real except the scripted lines in segment 2.
+The jury scores usefulness (30%), read & write (25%), execution (20%), display/voice UX (15%) and business/safety (10%); each shot below maps to one of those.
+
+**One story:** you're in a meeting; the desk runs underneath. A carry goes on from your own words, one leg nears liquidation, one tap saves the hedge, and Telegram has the record. Record in the Even Hub simulator. Everything on the lens is live except the price shock, which the lens labels **DEMO PRICE**.
 
 ## Before you record
 
-1. `.env`: a testnet venue (a Hyperliquid API wallet in `HYPERLIQUID_TESTNET_AGENT_KEY`, a Bybit AI sub-account via `npm run bybit:login`, or Binance testnet keys; `npm run doctor` shows which one passed), Telegram bot token (send `/start` to it), Telegram account (`npm run telegram:login`), `TELEGRAM_WATCH=<a test group or contact>`, `TELEGRAM_MY_NAMES=<your first name>`.
-2. For real orders on camera: `npm run testnet:seed` (opens a small **SOL long** on that venue), then set `DEMO_EXCHANGE=live`.
-3. For the follow-up DM: `DEMO_COUNTERPART_TELEGRAM=@<a second account you control>`.
-4. `FOLLOWUP_DELAY_MS=60000` if you want to show the "since you discussed it" nudge.
-5. Run `npm run dev:server`, `npm run dev:glasses`, `npm run sim`. Pair once. Arrange: simulator (glasses + phone screen) on the left, Telegram desktop on the right.
-6. Dry run once with `npm run e2e:sim` to make sure the market sources and pairing are up.
-7. While recording, keep the simulator window visible: macOS pauses the web view of a hidden window, so cards would pile up unseen. A double tap on an *empty* lens opens the exit dialog. The simulator has no dialog, so EYELINE closes; restart the simulator if that happens.
+1. `npm run doctor`: the desk lines should show Bybit, HL and Deribit up (Binance may be "funding only", OKX down; both are fine).
+2. **Real legs (strongly recommended):**
+   - **Deribit testnet:** at test.deribit.com, sign up, claim test USDC, create an API key with trade scope, then set `DERIBIT_TESTNET_CLIENT_ID/SECRET`.
+   - **Hyperliquid testnet:** authorize the API wallet at app.hyperliquid-testnet.xyz/API and claim mock USDC.
+   - The doctor's `desk legs` line then says `HL testnet + Deribit testnet`, and the SOL pair fills on two real testnets.
+   - Without them, legs trade on paper twins against live books, labelled `paper` on the lens.
+3. **Telegram:** set the bot token and send `/start` once. Have `/desk`, `/journal` and `/pilot` ready to show.
+4. **Paper desk:** keep the paper desk running since day one, through `npm run desk:run -- --experiment 3 --usd 1000` or the server itself. Stop `desk:run` before starting the server so the server owns the desk. Its numbers are the "+$X today" in shot 1.
+5. **Start the stack:** run `npm run dev:server`, `npm run dev:glasses` and `npm run sim`, then pair once. Arrange the simulator on the left and Telegram desktop on the right.
+6. **Dry run:** `npm run e2e:desk` (13 checks) and `node apps/glasses/scripts/sim-desk.mjs` (6 checks).
+7. **Keep the simulator window visible.** macOS pauses hidden web views.
 
 ## Shot list
 
-| Time | Shot | What to say (voice-over) |
+| Time | Shot | Voice-over |
 |---|---|---|
-| 0:00–0:12 | Title card, then the simulator lens with the status line | "Every crypto meeting has the moment someone mentions a coin and you look at your phone. EYELINE keeps that moment in your line of sight." |
-| 0:12–0:25 | Glasses menu (tap-then-hold) → **Cafe demo**. The brief: `NEXT: Rahul in 2m`, note, `you owe…`, book | "Before the meeting: who it is, what I owe him from last time, my book." Tap to start. |
-| 0:25–1:05 | The scripted meeting: SOL context card (dim), `NO: funding…` with its **source** line, `Q: your SOL?` | "Prices and the fact check are live — that NO comes from real funding data, and it names the venue. When he asks about my position, only I see the answer." |
-| 1:05–1:30 | "I'll trim half my SOL" → framed `▶ TRIM 50% SOL?` → swipe once to show 75%, swipe back → **tap** → `SENDING … 2x to cancel` → `DONE` with the order id | "What I say becomes a decision. Swipe changes the size, one tap sends a reduce-only order to a real testnet." |
-| 1:30–1:50 | "Long ETH, stop at …" → `▶ OPEN LONG ETH` → tap → `DONE … stop … set` | "Capped size, protective stop placed, and if the stop ever failed the lens would say so." |
-| 1:50–2:15 | A message arrives in the watched Telegram chat mentioning SOL → `TG … ` card with `> In a meeting - back in ~20 min` → **tap** → show it arrive in Telegram desktop, sent as you | "Only what matters breaks through: it mentions a coin I hold. One tap replies as me. No message ever goes to an AI." |
-| 2:15–2:40 | Recap on the lens → tap → `SEND TO @…?` with the message → tap → the DM arrives in the second account; the bot recap with its button in Telegram | "After the meeting: the recap, and my follow-up to him — on Telegram, where crypto actually does business." |
-| 2:40–3:00 | Split: the safety list from the README, `npm test` output, the kit | "Testnet only, enforced in code. Nothing happens without a tap on the exact card you saw. Audio is never stored. 188 tests, and the pipeline is open source." |
+| 0:00–0:15 | Title card: *"Never lose one leg of the hedge."* Then the lens, swiping to the Desk view: `DESK 3 pairs \| +$X today` | "I run funding carry across five exchanges. My day is meetings. This is my desk, on my glasses." |
+| 0:15–0:40 | Menu → **Start conversation**. The other person: "Funding on SOL is crazy right now." The lens shows `OK/NO: funding is … on 4 of 5 venues` with `source: Bybit +0.010% \| HL -0.008% /8h` | "Every claim is checked against every venue, by name. And that spread between Bybit and Hyperliquid is money." |
+| 0:40–1:10 | You: "Put on the SOL carry, 200 a leg." Framed `▶ OPEN SOL CARRY $200/LEG?` · `short Deribit testnet \| long HL testnet`. **Swipe** to $300, back to $200, **tap**. `SENDING 2 LEGS` then `DONE: SOL PAIR OPEN` with both fills | "My words become a two-leg decision. One tap: both legs, two real exchanges. If the second leg failed, the first would be unwound automatically." |
+| 1:10–1:45 | Menu → **Desk demo**. The scripted shock hits the pair you just opened. `▶ SOL SHORT LEG 7% FROM LIQ` interrupts · `Deribit testnet \| liq … \| mark …` · `DEMO PRICE \| HL testnet leg +$48, safe`. **Tap** `trim both 25%`, then `DONE: TRIMMED BOTH 25%` · `hedge intact` | "This is the moment that costs money: one leg about to be liquidated while its hedge is fine. Margin is siloed per exchange, so single-venue tools can't see it. One tap trims both legs together." |
+| 1:45–2:15 | Telegram desktop: the alert that arrived during the shock, then `/desk` (pairs, funding, fees, net, distance to liquidation) and `/journal`, which sends the CSV. Terminal: `npm run journal:verify` prints `OK` | "Away from the glasses, Telegram tells me; it never trades. Every offer, tap, fill and alert is in a hash-chained journal. Edit one line and verification breaks." |
+| 2:15–2:40 | `docs/BUSINESS.md` section 7: the live paper desk's rule and its numbers, then `/pilot` → the Stars subscription sheet | "The engine has run a paper desk on live data since Thursday, under a fixed rule, reported whatever the result. That night it lived this exact moment: the guard went urgent, nobody was there to tap, and the Bybit leg was liquidated while its hedge was fine. The pilot is five dollars a month, paid in Telegram." |
+| 2:40–3:00 | Split: the safety list, `npm test` (289), `npm run e2e:desk` (13/13) | "Testnet or paper only, enforced in code. Both legs or none. Money moves only on a tap of the exact card you saw." |
 
-## Voice separation beat (20 s, with a second person; use it instead of 1:50–2:15 if Telegram isn't set up)
+### If the real testnet legs aren't set up
+
+Shot 3 shows `short Bybit paper | long HL paper`. Say "paper twins filling against the live order books" instead of "two real exchanges". Everything else stays the same.
+
+## Voice separation beat (20 s, with a second person; use it instead of 0:15–0:40 to show who is talking)
 
 Before recording, once: menu → **My voice** → tap **teach** → read the three lines (about 15 s).
+
+To trade on your own Hyperliquid venue instead of the demo book (needs `HYPERLIQUID_API_WALLET_PRIVATE_KEY` in `.env`): run `npm run testnet:seed reset` (a fresh $1,000 paper book plus a SOL long to trim), then start the server with `DEMO_EXCHANGE=live`. Every order card then says **HL paper**, and fills come from Hyperliquid's live mainnet book; nothing is signed. Keep the simulator visible while recording.
 
 | Shot | What to say |
 |---|---|
@@ -36,6 +47,15 @@ Before recording, once: menu → **My voice** → tap **teach** → read the thr
 
 For a voice segment with Local Whisper instead of Deepgram (no credits): start the server with `DEEPGRAM_API_KEY= npm run dev:server`.
 
-## Optional live segment (instead of 0:25–1:05)
+## The café meeting (the copilot on its own, ~60 s; optional second video or a cut-in)
 
-Start a real conversation (**Start conversation**) and speak: "Are you still long Solana?" … "I'll trim half my SOL into this bounce." Local Whisper transcribes on your Mac (about one second behind you). With your voice taught (above), EYELINE tells your lines from the other person's by voice; without it, it decides from the grammar.
+Menu → **Cafe demo**. It shows:
+
+1. the brief (`NEXT: Rahul`, what you owe him, your book)
+2. the SOL context card and `NO: funding…` with its source
+3. `Q: your SOL?`
+4. "I'll trim half my SOL", which becomes `▶ TRIM 50% SOL?`; tap, and `DONE`
+5. the recap
+6. the follow-up DM, sent as you on Telegram
+
+`npm run e2e:sim` drives it automatically.

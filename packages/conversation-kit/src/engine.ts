@@ -212,6 +212,11 @@ export class CueEngine {
         if (who.gate !== 'self') return d.speaker === 'other' ? theirTradeCard(d, pos, now, this.opts.otherName) : null;
         return manageCard(d, pos, now, { byVoice: who.byVoice });
       }
+      case 'desk': {
+        // Only your own words reach the desk; someone else's "carry" is never a button.
+        if (who.gate !== 'self') return null;
+        return (await safe(() => this.opts.providers.desk?.card(d, now))) ?? null;
+      }
       case 'followup': {
         // "Can you send me the deck?" + "I'll send you the deck" is one task.
         const dup = this.ledger.followups.findIndex((f) => similar(f.item.text, d.text) >= 0.5);

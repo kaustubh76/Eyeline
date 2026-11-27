@@ -6,6 +6,7 @@ import { WebSocketServer, type WebSocket } from 'ws';
 import { fmtPct, fmtPrice, ROLE_OF_BYTE, type ToGlasses } from '@eyeline/conversation-kit';
 import { config } from './config.js';
 import { loadDemo, runDemo } from './demo.js';
+import { registerDeskBot } from './desk/telegram.js';
 import { escapeHtml } from './integrations/telegram-bot.js';
 import { Pairing } from './pairing.js';
 import { Registry } from './registry.js';
@@ -41,6 +42,20 @@ async function startDemo(w: Wearer, o: { speed?: number; autotap?: boolean } = {
   } finally {
     demoRunning.delete(w);
   }
+}
+
+/* ------------------------------ Desk ------------------------------ */
+
+if (services.desk) {
+  const desk = services.desk;
+  // Guard, flip and unhedged alerts reach every open lens (and Telegram, registered below).
+  desk.on((e) => {
+    for (const w of registry.all()) w.deskAlert(e);
+  });
+  void desk.start().then(
+    (owner) => log(`desk: ${owner ? 'running' : 'read-only (another process owns it)'} | legs: ${desk.realLegs().join(', ') || 'paper twins'} | ${desk.openPairs().length} open pair(s)`),
+    (e) => log(`desk: ${(e as Error).message}`),
+  );
 }
 
 /* ------------------------------ Telegram ------------------------------ */
@@ -95,6 +110,7 @@ if (services.bot) {
     }
     return result;
   });
+  if (services.desk) registerDeskBot(bot, services.desk, services.journal, services.store, { pilotStars: config.pilot.stars, log });
   // Poll only now that every handler exists: an early /book or button tap is never "unknown".
   bot.start();
   void bot.webhookUrl().then((url) => url && log(`telegram bot: a webhook is set (${new URL(url).host}), so polling gets no updates - remove it with deleteWebhook or use another bot`), () => undefined);
@@ -220,6 +236,7 @@ const shutdown = async () => {
   log('shutting down: wrapping up live conversations');
   await Promise.all(registry.all().map((w) => (w.live ? w.stop('server stopped').catch(() => null) : null)));
   services.bot?.stop();
+  services.desk?.stop();
   await services.tgUser?.stop();
   process.exit(0);
 };

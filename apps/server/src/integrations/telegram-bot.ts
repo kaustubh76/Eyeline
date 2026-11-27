@@ -49,11 +49,27 @@ export interface InlineButton {
   url?: string;
 }
 
+/** A Telegram Stars payment (one-off or a subscription period). */
+export interface StarsPayment {
+  currency: string;
+  total_amount: number;
+  invoice_payload: string;
+  telegram_payment_charge_id: string;
+  subscription_expiration_date?: number;
+  is_recurring?: boolean;
+  is_first_recurring?: boolean;
+}
+
 interface Update {
   update_id: number;
-  message?: { message_id: number; chat: { id: number; type: string }; text?: string; from?: { first_name?: string } };
+  message?: { message_id: number; chat: { id: number; type: string }; text?: string; from?: { id?: number; first_name?: string }; successful_payment?: StarsPayment };
   callback_query?: { id: string; data?: string; message?: { message_id: number; chat: { id: number } } };
+  pre_checkout_query?: { id: string; from: { id: number; first_name?: string }; currency: string; total_amount: number; invoice_payload: string };
 }
+
+export type PaymentHandler = (p: StarsPayment, from: { id?: number; name?: string }) => Promise<string | void>;
+/** Return an error message to refuse the checkout; nothing to accept it. */
+export type PreCheckoutHandler = (q: { currency: string; total: number; payload: string; fromId: number }) => string | void;
 
 export type CommandHandler = (args: string) => Promise<string | void>;
 export type CallbackHandler = (data: string, messageId: number | undefined) => Promise<string | void>;
@@ -122,6 +138,45 @@ export class TelegramBot {
     this.callbacks.set(prefix, h);
   }
 
+  private paymentHandler: PaymentHandler | null = null;
+  private preCheckout: PreCheckoutHandler | null = null;
+
+  /** Telegram Stars: check a checkout before Telegram charges, and record the payment after. */
+  onPayment(pre: PreCheckoutHandler, paid: PaymentHandler): void {
+    this.preCheckout = pre;
+    this.paymentHandler = paid;
+  }
+
+  /**
+   * A Telegram Stars invoice link; with `subscription`, one that renews every
+   * 30 days (the only period Telegram offers for Stars subscriptions).
+   */
+  invoiceLink(o: { title: string; description: string; payload: string; stars: number; subscription?: boolean }): Promise<string> {
+    return this.call<string>('createInvoiceLink', {
+      title: o.title.slice(0, 32),
+      description: o.description.slice(0, 255),
+      payload: o.payload,
+      currency: 'XTR',
+      prices: [{ label: o.title.slice(0, 32), amount: o.stars }],
+      ...(o.subscription ? { subscription_period: 2_592_000 } : {}),
+    });
+  }
+
+  /** Send a text file (e.g. the journal CSV) to the linked chat. */
+  async sendDocument(filename: string, content: string, caption?: string): Promise<void> {
+    if (!this.chatId) return;
+    const form = new FormData();
+    form.set('chat_id', this.chatId);
+    form.set('document', new Blob([content], { type: 'text/csv' }), filename);
+    if (caption) {
+      form.set('caption', caption.slice(0, 1000));
+      form.set('parse_mode', 'HTML');
+    }
+    const res = await this.f(`https://api.telegram.org/bot${this.o.botToken}/sendDocument`, { method: 'POST', body: form, signal: AbortSignal.timeout(20_000) });
+    const j = (await res.json()) as { ok: boolean; description?: string };
+    if (!j.ok) throw new Error(`Telegram sendDocument: ${j.description ?? res.status}`);
+  }
+
   private persist(): void {
     this.o.store.write('telegram-bot.json', { chatId: this.chatId, offset: this.offset });
   }
@@ -158,7 +213,7 @@ export class TelegramBot {
   private async loop(): Promise<void> {
     while (this.polling) {
       try {
-        const updates = await this.call<Update[]>('getUpdates', { offset: this.offset, timeout: 25, allowed_updates: ['message', 'callback_query'] }, 35_000);
+        const updates = await this.call<Update[]>('getUpdates', { offset: this.offset, timeout: 25, allowed_updates: ['message', 'callback_query', 'pre_checkout_query'] }, 35_000);
         for (const u of updates) {
           this.offset = u.update_id + 1;
           await this.handle(u).catch((e) => this.o.log?.(`telegram: ${(e as Error).message}`));
@@ -171,6 +226,18 @@ export class TelegramBot {
   }
 
   private async handle(u: Update): Promise<void> {
+    if (u.pre_checkout_query) {
+      // Telegram waits at most 10 s for this answer before failing the payment.
+      const q = u.pre_checkout_query;
+      const refuse = this.preCheckout ? this.preCheckout({ currency: q.currency, total: q.total_amount, payload: q.invoice_payload, fromId: q.from.id }) : 'payments are not set up';
+      await this.call('answerPreCheckoutQuery', { pre_checkout_query_id: q.id, ok: !refuse, ...(refuse ? { error_message: refuse } : {}) });
+      return;
+    }
+    if (u.message?.successful_payment) {
+      const reply = await this.paymentHandler?.(u.message.successful_payment, { id: u.message.from?.id, name: u.message.from?.first_name }).catch((e) => `Payment received; recording it failed: ${escapeHtml((e as Error).message)}`);
+      if (reply) await this.call('sendMessage', { chat_id: u.message.chat.id, text: reply, parse_mode: 'HTML' }).catch(() => undefined);
+      return;
+    }
     if (u.callback_query) {
       const q = u.callback_query;
       if (!this.chatId || String(q.message?.chat.id) !== this.chatId) return;
@@ -201,6 +268,10 @@ export class TelegramBot {
           'Recaps of your conversations land here, with one-tap follow-ups.',
           '',
           '/book - your positions',
+          '/desk - your carry pairs: funding, PnL, distance to liquidation',
+          '/carry - the best funding carries across Binance, Bybit, OKX, Hyperliquid, Deribit',
+          '/journal - today\'s decision record (CSV, hash-chained)',
+          '/pilot - join the $5/month pilot (Telegram Stars)',
           '/last - the last recap',
           '/mute 30 - quiet cues for 30 min',
           '/forget - delete stored recaps (/forget voice: your voiceprint, /forget all: both)',

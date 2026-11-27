@@ -3,6 +3,7 @@ import {
   CueEngine,
   fmtPrice,
   G2_METRICS,
+  isExecuting,
   layoutCard,
   LENS,
   lensSafe,
@@ -37,6 +38,8 @@ import { buildRecap, recapLens, type Counterpart, type Recap } from './recap.js'
 import type { Services } from './services.js';
 import { VoiceTeacher, VoiceTester, type VoiceActivity, type VoiceUi } from './voice-enroll.js';
 import type { StoredVoiceprint } from './voice-store.js';
+import type { DeskEvent } from './desk/desk.js';
+import { DeskLens } from './desk/lens.js';
 
 export interface StartOptions {
   scripted?: ScriptedStt;
@@ -71,7 +74,7 @@ interface Dictation {
   done: Promise<string | null> | null;
 }
 
-const VIEWS: ViewName[] = ['book', 'inbox', 'brief'];
+const VIEWS: ViewName[] = ['book', 'desk', 'inbox', 'brief'];
 const UNDO_MS = 1200;
 const first = (n: string) => n.split(/[\s@]/)[0] ?? n;
 
@@ -141,6 +144,52 @@ export class Wearer {
     this.idle.onCard((c) => this.render(c, this.idle));
     this.timers.push(setInterval(() => this.engine.pump(), 250));
     this.timers.push(setInterval(() => this.refreshStatus(), 15_000));
+    this.desk = s.desk
+      ? new DeskLens(s.desk, {
+          push: (c) => this.engine.push(c),
+          result: (t, l, tone) => this.result(t, l, tone === 'ambient' ? 'ambient' : 'attention'),
+          toast: (t) => this.toast(t),
+          undo: (ms) => this.undoWindow(ms),
+          clientId: (id) => clientOrderId(id),
+          nowMs: () => this.engine.nowMs,
+          session: () => (this.sess ? `${this.deviceId.slice(0, 6)}-${this.sess.startedAt.toISOString()}` : undefined),
+          budget: () => {
+            const sess = this.sess;
+            if (!sess) return null;
+            const cfg = this.s.config.binance;
+            return { left: cfg.maxActionsPerSession - sess.actions, coolingDown: sess.lastExecAt > 0 && this.engine.nowMs - sess.lastExecAt < cfg.cooldownMs };
+          },
+          spent: () => {
+            if (!this.sess) return;
+            this.sess.actions++;
+            this.sess.lastExecAt = this.engine.nowMs;
+          },
+          journal: s.journal,
+          log: (m) => this.log(m),
+        })
+      : null;
+  }
+
+  /** EYELINE Desk on this wearer's lens (null when the desk is off). */
+  private readonly desk: DeskLens | null;
+
+  /** A desk monitor event (guard, flip, unhedged) for this lens. */
+  deskAlert(e: DeskEvent): void {
+    this.desk?.alert(e);
+  }
+
+  /** The scripted desk demo (menu: Desk demo). Waits for the wearer's taps. */
+  async deskDemo(): Promise<void> {
+    if (!this.desk) return this.toast('the desk is off (DESK_OFF)');
+    const waitFor = async (pred: () => boolean, ms: number) => {
+      const until = Date.now() + ms;
+      while (Date.now() < until) {
+        if (pred()) return true;
+        await new Promise((r) => setTimeout(r, 250));
+      }
+      return pred();
+    };
+    await this.desk.demo(waitFor);
   }
 
   /* ------------------------------ plumbing ------------------------------ */
@@ -188,7 +237,7 @@ export class Wearer {
     const reopened = Boolean(o.fresh) && !this.live && !this.wrapping && !this.engine.current;
     if (!this.greeted || reopened) {
       this.greeted = true;
-      void this.showBrief();
+      void this.showBrief(undefined, { greeting: true });
     }
   }
 
@@ -221,7 +270,7 @@ export class Wearer {
       const m = Math.floor((Date.now() - this.sess.startedAt.getTime()) / 60_000);
       return `● LIVE ${m}m${this.engine.muted ? ' | muted' : ''}${held ? ` | TG +${held}` : ''}${this.sess.demo ? ' | demo' : ''}`;
     }
-    return `EYELINE | ready${this.exchange.demo ? ' | demo book' : ''}`;
+    return `EYELINE | ready${this.exchange.demo ? ' | demo book' : this.exchange.paper ? ` | ${this.exchange.label}` : ''}`;
   }
 
   refreshStatus(force = false): void {
@@ -272,7 +321,7 @@ export class Wearer {
         voice,
         otherName: counterpart?.name,
         clock: o.clock ?? 'wall',
-        providers: { market: this.s.market, positions: exchange, facts, notes: this.s.notes },
+        providers: { market: this.s.market, positions: exchange, facts, notes: this.s.notes, desk: this.desk?.provider(() => exchange.getPositions()) },
         canExecute: true,
         notionals: [50, 100, 250, 500].filter((n) => n <= cfg.maxNotionalUsd),
         defaultNotional: cfg.defaultNotionalUsd,
@@ -463,6 +512,7 @@ export class Wearer {
           return;
         }
         const r = this.engine.act('click', ctx);
+        this.journalTap(r.ok ? r.card : cur, r.ok ? 'confirmed' : r.reason, ctx, r.ok ? r.intent : undefined);
         if (!r.ok) return this.refused(r.reason);
         await this.handle(r.intent, r.card);
         return;
@@ -493,6 +543,30 @@ export class Wearer {
         return;
       }
     }
+  }
+
+  /**
+   * Decision journal: every tap on a decision (a framed card, or anything that
+   * would move money or send a message), with exactly what the lens showed and
+   * how long it had been there; refused taps too (stale card, too fast, expired).
+   */
+  private journalTap(card: Card | null, outcome: string, ctx: ActContext, intent?: Intent): void {
+    if (!card) return;
+    const executes = intent ? isExecuting(intent) : card.actions.some((a) => isExecuting(a.intent));
+    if (card.tone !== 'decision' && !executes) return;
+    this.s.journal.record(
+      {
+        event: outcome === 'confirmed' ? 'confirmed' : 'refused',
+        actor: 'lens',
+        session: this.sess ? `${this.deviceId.slice(0, 6)}-${this.sess.startedAt.toISOString()}` : undefined,
+        symbol: card.symbol,
+        card: { id: card.id, rev: card.rev, title: card.title, lines: card.lines },
+        intent,
+        dwellMs: ctx.shownForMs,
+        reason: outcome === 'confirmed' ? undefined : outcome,
+      },
+      (m) => this.log(m),
+    );
   }
 
   private refused(reason: string): void {
@@ -530,6 +604,10 @@ export class Wearer {
         return;
       case 'voice':
         await this.showVoice();
+        return;
+      case 'desk_demo':
+        this.toast('starting the desk demo');
+        await this.deskDemo();
         return;
       default:
         await this.showView(item);
@@ -595,6 +673,9 @@ export class Wearer {
         if (intent.name === 'voice_teach') return this.teachVoice();
         if (intent.name === 'voice_test') return this.testVoice();
         if (intent.name === 'voice_delete') return this.deleteVoice();
+        if (intent.name === 'desk_offer') return this.desk?.offer(String(p['symbol']), Number(p['usd']) || undefined, { venues: { short: p['short'] as never, long: p['long'] as never } });
+        if (intent.name === 'desk_open') return this.desk?.open(p, card);
+        if (intent.name === 'desk_trim') return this.desk?.trim(p, card);
         if (intent.name === 'send_reply') return this.sendReply(String(p['key']), String(p['text']));
         if (intent.name === 'review_followup') return this.reviewFollowup(String(p['recapId']));
         if (intent.name === 'send_followup') {
@@ -625,9 +706,26 @@ export class Wearer {
       kind: 'result',
     });
     const gate = await this.undoWindow(UNDO_MS);
-    if (!gate.go) return this.result('CANCELLED', [gate.why, 'nothing was sent']);
+    const jsession = sess ? `${this.deviceId.slice(0, 6)}-${sess.startedAt.toISOString()}` : undefined;
+    if (!gate.go) {
+      this.s.journal.record({ event: 'cancelled', actor: 'lens', session: jsession, symbol: intent.symbol, card: { id: card.id, rev: card.rev, title: card.title, lines: card.lines }, reason: gate.why }, (m) => this.log(m));
+      return this.result('CANCELLED', [gate.why, 'nothing was sent']);
+    }
     const o = { clientOrderId: clientOrderId(card.id) };
     const fill = intent.type === 'reduce' ? await ex.reduce(intent.symbol, intent.fraction, o) : await ex.open(intent.symbol, intent.side, notional, intent.stop, o);
+    this.s.journal.record(
+      {
+        event: fill.ok ? 'filled' : 'rejected',
+        actor: 'lens',
+        session: jsession,
+        symbol: fill.symbol,
+        venue: ex.venue,
+        reason: fill.error,
+        data: { side: fill.side, qty: fill.qty, px: fill.avgPrice, orderId: fill.orderId, clientOrderId: o.clientOrderId, demo: ex.demo || undefined },
+      },
+      (m) => this.log(m),
+    );
+    if (fill.stop && !fill.stop.placed) this.s.journal.record({ event: 'stop_failed', actor: 'system', session: jsession, symbol: fill.symbol, venue: ex.venue, reason: fill.stop.error, data: { requested: fill.stop.requested } }, (m) => this.log(m));
     this.positionsCache = null;
     if (sess) {
       sess.fills.push(fill);
@@ -909,26 +1007,39 @@ export class Wearer {
     this.refreshStatus();
   }
 
-  async showBrief(override?: Meeting): Promise<void> {
+  /**
+   * `greeting`: the brief shown on connect is for an idle lens. Building it is
+   * async (agenda, notes, positions from the venue), so a conversation may have
+   * started meanwhile: then the conversation keeps the lens.
+   */
+  async showBrief(override?: Meeting, o: { greeting?: boolean } = {}): Promise<void> {
     const { card } = await buildBrief(
       { agenda: this.s.agenda, notes: this.s.notes, positions: this.exchange, recaps: () => this.s.recaps, telegram: this.s.tgUser },
       this.engine.nowMs,
       override,
     );
+    if (o.greeting && (this.live || this.wrapping)) return;
     if (this.live) card.actions = card.actions.filter((a) => a.gesture !== 'click');
     this.engine.push(card);
   }
 
   private async cycleView(dir: 1 | -1): Promise<void> {
     const key = this.engine.current?.entityKey ?? '';
-    const at = key === 'view:book' ? 0 : key.startsWith('tg:') || key === 'view:inbox' ? 1 : key === 'brief' ? 2 : dir > 0 ? -1 : VIEWS.length;
-    await this.showView(VIEWS[(at + dir + VIEWS.length) % VIEWS.length]!);
+    const views = this.desk ? VIEWS : VIEWS.filter((v) => v !== 'desk');
+    const of = (v: ViewName) => views.indexOf(v);
+    const at = key === 'view:book' ? of('book') : key === 'view:desk' ? of('desk') : key.startsWith('tg:') || key === 'view:inbox' ? of('inbox') : key === 'brief' ? of('brief') : dir > 0 ? -1 : views.length;
+    await this.showView(views[(at + dir + views.length) % views.length]!);
   }
 
   async showView(name: ViewName): Promise<void> {
     if (this.viewTimer) clearInterval(this.viewTimer);
     this.viewTimer = null;
     if (name === 'brief') return this.showBrief();
+    if (name === 'desk') {
+      if (!this.desk) return this.toast('the desk is off (DESK_OFF)');
+      this.engine.push(await this.desk.view());
+      return;
+    }
     if (name === 'inbox') {
       const m = this.s.inbox.latest();
       if (m) this.engine.push({ ...messageCard(m, smartReplies(m, { live: this.live, counterpartIds: new Set(), held: new Set() }), 60, this.engine.nowMs), entityKey: `tg:${m.key}` });
