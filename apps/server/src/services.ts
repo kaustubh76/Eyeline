@@ -30,6 +30,8 @@ import { hourly, per8hPct } from './desk/carry.js';
 import { VENUE_LABEL } from './desk/types.js';
 import { DeribitTestnet } from './exchange/deribit.js';
 import { Journal } from './journal.js';
+import { AnchorService } from './anchor-service.js';
+import { walletEnv } from './integrations/coinbase-wallet.js';
 
 export interface Services {
   config: Config;
@@ -58,6 +60,8 @@ export interface Services {
   desk: Desk | null;
   /** The hash-chained decision journal (.data/journal). */
   journal: Journal;
+  /** The journal's Coinbase wallet: pins it on Base Sepolia. Built here without network; the server starts it. */
+  anchors: AnchorService;
   log: (m: string) => void;
   /** Resolves when background setup (exchange detect, Whisper load, Telegram login) settled. */
   ready: Promise<void>;
@@ -219,6 +223,7 @@ export async function buildServices(config: Config, rootDir: string, log: (m: st
 
   /* EYELINE Desk: board of 5 venues (public data), pairs on testnets or paper twins, the decision journal */
   const journal = new Journal(store.path('journal'));
+  const anchors = new AnchorService({ dir: store.path('journal'), root: rootDir, env: walletEnv(), mock: config.forceMock, log: (m) => log(`journal: ${m}`) });
   const desk = config.desk.enabled
     ? new Desk(buildBoard({ log, historyDir: store.path('funding') }), store, journal, { log, sizeUsd: config.desk.legUsd, maxLegUsd: config.desk.maxLegUsd })
     : null;
@@ -307,6 +312,7 @@ export async function buildServices(config: Config, rootDir: string, log: (m: st
     voice,
     desk,
     journal,
+    anchors,
     log,
     ready,
   };

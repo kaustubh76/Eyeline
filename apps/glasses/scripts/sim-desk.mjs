@@ -1,15 +1,19 @@
 // EYELINE Desk on the real glasses runtime: drives the Even Hub simulator's automation
 // API through the menu's "Desk demo" (Desk view -> framed two-leg decision -> tap ->
-// both legs fill on live books -> DEMO price shock -> leg guard -> tap -> both legs trimmed).
+// both legs fill on live books -> DEMO price shock -> leg guard -> tap -> both legs trimmed ->
+// the decision journal -> tap -> pinned on Base Sepolia by the demo Coinbase wallet).
 //
 //   node apps/glasses/scripts/sim-desk.mjs --lens-dir docs/lens     # starts server + Vite + simulator
 //
+// The pin uses eyeline-demo (npm run wallet:setup -- --demo) with the Coinbase keys from .env,
+// never the journal's real wallet; journal:proof --demo checks it on chain afterwards.
 // Keep the simulator window visible (macOS pauses hidden web views); this script brings it to the front.
-import { execFile, spawn } from 'node:child_process';
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { execFile, spawn, spawnSync } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { parseEnv } from 'node:util';
 
 const args = process.argv.slice(2);
 const opt = (name, d) => {
@@ -31,7 +35,24 @@ const STABLE = [
   [/^▶ \w+ SHORT LEG \d+% FROM LIQ/, 'guard'],
   [/^TRIM BOTH/, 'guard-sending'],
   [/^DONE: TRIMMED BOTH/, 'guard-done'],
+  [/^JOURNAL: /, 'journal'],
+  [/^PINNED ON BASE: BLOCK/, 'journal-pinned'],
 ];
+// Only the Coinbase variables from .env (DEMO_CDP_* first), in demo mode: the server pins its throwaway
+// journal with eyeline-demo and refuses the real wallet and the real journal.
+const dotenv = existsSync(join(root, '.env')) ? parseEnv(readFileSync(join(root, '.env'), 'utf8')) : {};
+const ownProject = Boolean(dotenv.DEMO_CDP_API_KEY_ID);
+const coinbase = {
+  JOURNAL_ANCHOR: 'demo',
+  CDP_API_KEY_ID: (ownProject ? dotenv.DEMO_CDP_API_KEY_ID : (dotenv.CDP_API_KEY_ID ?? dotenv.COINBASE_API_KEY_ID)) ?? '',
+  CDP_API_KEY_SECRET: (ownProject ? dotenv.DEMO_CDP_API_KEY_SECRET : (dotenv.CDP_API_KEY_SECRET ?? dotenv.COINBASE_API_SECRET)) ?? '',
+  CDP_WALLET_SECRET: (ownProject ? dotenv.DEMO_CDP_WALLET_SECRET : dotenv.CDP_WALLET_SECRET) ?? '',
+  COINBASE_API_KEY_ID: '',
+  COINBASE_API_SECRET: '',
+  COINBASE_API_KEY: '',
+  DEMO_CDP_API_KEY_ID: '',
+};
+const pinning = Boolean(coinbase.CDP_API_KEY_ID && coinbase.CDP_API_KEY_SECRET && coinbase.CDP_WALLET_SECRET);
 const API = `http://127.0.0.1:${simPort}/api`;
 mkdirSync(out, { recursive: true });
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -105,7 +126,7 @@ const check = (name, ok) => {
 
 try {
   const dataDir = mkdtempSync(join(tmpdir(), 'eyeline-sim-desk-'));
-  start('npx', ['tsx', 'apps/server/src/main.ts'], { EYELINE_MOCK: '1', PAIR_CODE: '123456', WHISPER: '0', DEEPGRAM_API_KEY: '', PORT: String(serverPort), DATA_DIR: dataDir, TELEGRAM_BOT_TOKEN: '', TELEGRAM_SESSION: '', VOICE_ID: '0', HYPERLIQUID_TESTNET_AGENT_KEY: '', HYPERLIQUID_API_WALLET_PRIVATE_KEY: '', HYPERLIQUID_MAINNET_ACCOUNT: '', BYBIT_TESTNET_API_KEY: '', DERIBIT_TESTNET_CLIENT_ID: '' });
+  start('npx', ['tsx', 'apps/server/src/main.ts'], { ...coinbase, EYELINE_MOCK: '1', PAIR_CODE: '123456', WHISPER: '0', DEEPGRAM_API_KEY: '', PORT: String(serverPort), DATA_DIR: dataDir, TELEGRAM_BOT_TOKEN: '', TELEGRAM_SESSION: '', VOICE_ID: '0', HYPERLIQUID_TESTNET_AGENT_KEY: '', HYPERLIQUID_API_WALLET_PRIVATE_KEY: '', HYPERLIQUID_MAINNET_ACCOUNT: '', BYBIT_TESTNET_API_KEY: '', DERIBIT_TESTNET_CLIENT_ID: '' });
   start('npx', ['vite', '--port', '5174', '--strictPort'], {}, join(root, 'apps', 'glasses'));
   await until(async () => (await fetch(`http://localhost:${serverPort}/health`)).ok, 30_000, 'server');
   await until(async () => (await fetch('http://localhost:5174/')).ok, 30_000, 'vite');
@@ -127,7 +148,7 @@ try {
   await input('click');
 
   const seen = new Set();
-  const deadline = Date.now() + 150_000;
+  const deadline = Date.now() + 300_000;
   while (Date.now() < deadline) {
     await poll();
     const f = lastFrame();
@@ -136,11 +157,11 @@ try {
       await sleep(400);
       await shot(f.title);
       console.log(`  lens: ${f.title}${f.body?.length ? ` / ${f.body.join(' / ')}` : ''}${f.hint ? ` [${f.hint}]` : ''}`);
-      if ((f.tone === 'decision' && f.title.startsWith('▶')) || /^\w+ CARRY [+-]\d+% APR NET/.test(f.title)) {
-        await sleep(1500); // read it, then tap (a carry card's tap brings up the framed decision)
+      if ((f.tone === 'decision' && f.title.startsWith('▶')) || /^\w+ CARRY [+-]\d+% APR NET/.test(f.title) || (pinning && /^JOURNAL: /.test(f.title))) {
+        await sleep(1500); // read it, then tap (a carry card's tap brings up the framed decision; the journal's pins it)
         await input('click');
       }
-      if (/^DONE: TRIMMED BOTH|^NOT DONE|^UNHEDGED/.test(f.title)) break;
+      if (/^PINNED ON BASE: BLOCK|^NOT PINNED|^NOTHING NEW TO PIN|^SENT: |^NOT DONE|^UNHEDGED/.test(f.title) || (!pinning && /^JOURNAL: /.test(f.title))) break;
     }
     await sleep(300);
   }
@@ -150,6 +171,17 @@ try {
   check('both legs filled after a tap', titles.some((t) => /^DONE: \w+ PAIR OPEN/.test(t)));
   check('the leg guard interrupts', titles.some((t) => /^▶ \w+ SHORT LEG \d+% FROM LIQ/.test(t)));
   check('both legs trimmed together after a tap', titles.some((t) => /^DONE: TRIMMED BOTH/.test(t)));
+  check('the decision journal ends the demo', titles.some((t) => /^JOURNAL: /.test(t)));
+  if (pinning) {
+    check('tap: pinned on Base Sepolia by the demo Coinbase wallet', titles.some((t) => /^PINNED ON BASE: BLOCK [\d,]+$/.test(t)));
+    const p = spawnSync('npx', ['tsx', 'apps/server/src/anchor-cli.ts', 'proof', '--dir', join(dataDir, 'journal'), '--demo'], { cwd: root, encoding: 'utf8' });
+    check('the pin verifies on Base Sepolia (journal:proof --demo)', p.status === 0 && /^OK/m.test(p.stdout));
+    if (p.status !== 0) console.log((p.stdout + p.stderr).slice(-600));
+    const read = (f) => (existsSync(f) ? readFileSync(f, 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l)) : []);
+    const pins = read(join(dataDir, 'journal', 'anchors.jsonl'));
+    const real = read(join(root, '.data', 'journal', 'anchors.jsonl'))[0]?.from?.toLowerCase();
+    check("the pin came from the demo wallet, never the journal's real one", pins.length > 0 && pins.every((r) => r.from.toLowerCase() !== real));
+  } else console.log('SKIP  pinned on Base: no Coinbase key in .env (npm run wallet:setup -- --demo)');
 } catch (e) {
   check(`run completed (${e.message})`, false);
 } finally {

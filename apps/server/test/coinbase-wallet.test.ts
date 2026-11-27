@@ -8,6 +8,7 @@ import {
   anchorPolicy,
   coinbaseDoctor,
   CoinbaseWallet,
+  DEMO_ACCOUNT_NAME,
   explainCdpError,
   POLICY_DESCRIPTION,
   SINK,
@@ -186,19 +187,48 @@ describe('explainCdpError', () => {
 
 describe('walletEnv', () => {
   it("uses Coinbase's CDP_* names first, then the COINBASE_* key", () => {
-    expect(walletEnv({ COINBASE_API_KEY: 'k', COINBASE_API_SECRET: 's' })).toEqual({ keyId: 'k', keySecret: 's', walletSecret: undefined, anchorEveryMin: 15 });
+    expect(walletEnv({ COINBASE_API_KEY: 'k', COINBASE_API_SECRET: 's' })).toEqual({ keyId: 'k', keySecret: 's', walletSecret: undefined, anchorEveryMin: 15, anchor: 'journal', account: 'eyeline-journal', ipv4: false });
     // A key made in the portal now: a UUID id, plus the project it belongs to.
     const uuidKey = { COINBASE_API_KEY_ID: '0b1c2d3e-0000-4000-8000-000000000001', COINBASE_API_SECRET: 's', COINBASE_PROJECT_ID: '7f6e5d4c-0000-4000-8000-000000000002' };
     expect(walletEnv(uuidKey)).toMatchObject({ keyId: '0b1c2d3e-0000-4000-8000-000000000001', projectId: '7f6e5d4c-0000-4000-8000-000000000002' });
     expect(walletEnv({ ...uuidKey, COINBASE_API_KEY: 'organizations/o/apiKeys/old' }).keyId).toBe('0b1c2d3e-0000-4000-8000-000000000001');
     expect(walletEnv({ ...uuidKey, CDP_API_KEY_ID: 'cdp' }).keyId).toBe('cdp');
-    expect(walletEnv({ CDP_API_KEY_ID: 'a', COINBASE_API_KEY: 'k', CDP_API_KEY_SECRET: 'b', COINBASE_API_SECRET: 's', CDP_WALLET_SECRET: 'w', JOURNAL_ANCHOR_MIN: '30' })).toEqual({
+    expect(walletEnv({ CDP_API_KEY_ID: 'a', COINBASE_API_KEY: 'k', CDP_API_KEY_SECRET: 'b', COINBASE_API_SECRET: 's', CDP_WALLET_SECRET: 'w', JOURNAL_ANCHOR_MIN: '30' })).toMatchObject({
       keyId: 'a',
       keySecret: 'b',
       walletSecret: 'w',
       anchorEveryMin: 30,
     });
     expect(walletEnv({ JOURNAL_ANCHOR_MIN: '0' }).anchorEveryMin).toBe(15);
+  });
+
+  it('demo mode: the demo account, and a key of its own project when one is set', () => {
+    const base = { COINBASE_API_KEY_ID: 'real', COINBASE_API_SECRET: 's', CDP_WALLET_SECRET: 'w' };
+    expect(walletEnv(base)).toMatchObject({ anchor: 'journal', account: 'eyeline-journal', keyId: 'real' });
+    expect(walletEnv({ ...base, JOURNAL_ANCHOR: 'demo' })).toMatchObject({ anchor: 'demo', account: 'eyeline-demo', keyId: 'real', walletSecret: 'w' });
+    const own = { ...base, JOURNAL_ANCHOR: 'demo', DEMO_CDP_API_KEY_ID: 'demo-key', DEMO_CDP_API_KEY_SECRET: 'ds', DEMO_CDP_WALLET_SECRET: 'dw' };
+    expect(walletEnv(own)).toMatchObject({ account: 'eyeline-demo', keyId: 'demo-key', keySecret: 'ds', walletSecret: 'dw' });
+    // A demo project's key is never used for the journal itself.
+    expect(walletEnv({ ...own, JOURNAL_ANCHOR: undefined })).toMatchObject({ account: 'eyeline-journal', keyId: 'real' });
+    expect(walletEnv({ ...base, JOURNAL_ANCHOR: 'off' }).anchor).toBe('off');
+    expect(walletEnv({ ...base, CDP_IPV4: '1' }).ipv4).toBe(true);
+  });
+});
+
+describe('the demo wallet', () => {
+  it('has a policy of its own, and the nonce is part of an anchor (and of its key)', async () => {
+    const { cdp, calls } = fakeCdp();
+    const demo = new CoinbaseWallet(cdp, DEMO_ACCOUNT_NAME);
+    expect(demo.policyDescription).toBe('EYELINE demo anchors only');
+    expect(CreatePolicyBodySchema.parse(anchorPolicy('0x00000000000000000000000000000000000000aa', demo.policyDescription))).toBeTruthy();
+    const w = new CoinbaseWallet(cdp);
+    await w.anchor('eyeline-journal/1 x', { nonce: 7 });
+    await w.anchor('eyeline-journal/1 x', { nonce: 8 });
+    await w.anchor('eyeline-journal/1 x', { nonce: 7 });
+    const sends = calls.filter((c) => c.op === 'sendTransaction').map((c) => c.args as { transaction: { nonce?: number }; idempotencyKey: string });
+    expect(sends.map((s) => s.transaction.nonce)).toEqual([7, 8, 7]);
+    expect(sends[0]!.idempotencyKey).not.toBe(sends[1]!.idempotencyKey); // another nonce, another transaction
+    expect(sends[0]!.idempotencyKey).toBe(sends[2]!.idempotencyKey); // the same request, the same transaction
   });
 });
 

@@ -4,7 +4,7 @@
  * moves from a tap on the lens. /pilot sells the $5 pilot in Telegram Stars.
  */
 import { escapeHtml, type TelegramBot } from '../integrations/telegram-bot.js';
-import { journalCsv, type Journal } from '../journal.js';
+import type { Journal } from '../journal.js';
 import type { Store } from '../store.js';
 import { cardWorthy, per8hPct, signedPct } from './carry.js';
 import { held, usd } from './cards.js';
@@ -62,13 +62,7 @@ export function alertText(e: DeskEvent): string {
 export function registerDeskBot(bot: TelegramBot, desk: Desk, journal: Journal, store: Store, o: { pilotStars: number; log: (m: string) => void }): void {
   bot.onCommand('carry', async () => carryReport(await desk.opportunities(5), desk.sizeUsd));
   bot.onCommand('desk', async () => deskReport(desk, journal));
-  bot.onCommand('journal', async () => {
-    const entries = journal.read();
-    const v = journal.verify();
-    if (!entries.length) return 'No decisions recorded today (UTC).';
-    const day = new Date().toISOString().slice(0, 10);
-    await bot.sendDocument(`eyeline-journal-${day}.csv`, journalCsv(entries), `<b>Decision journal ${day}</b>: ${entries.length} entries, hash chain ${v.ok ? 'intact' : `BROKEN at line ${v.brokenAtLine}`}${v.head ? `, head <code>${v.head.slice(0, 16)}</code>` : ''}. Check it any time: npm run journal:verify`);
-  });
+  // /journal and /proof: ../journal-bot.ts (registered with the desk on or off).
   bot.onCommand('pilot', async () => {
     const st = store.read<PilotState>('pilot.json', { members: [] });
     const link = await bot.invoiceLink({

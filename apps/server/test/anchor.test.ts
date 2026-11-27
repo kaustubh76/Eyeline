@@ -1,4 +1,3 @@
-import { createHash } from 'node:crypto';
 import { appendFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -16,13 +15,11 @@ import {
   snapshotDays,
   takeAnchorLock,
   verifyAnchors,
-  type AnchorSink,
 } from '../src/anchor.js';
-import { utf8Hex, type Rpc, type RpcBlock, type RpcReceipt, type RpcTx } from '../src/integrations/base-sepolia.js';
+import { utf8Hex } from '../src/integrations/base-sepolia.js';
 import { Journal, verifyLines, type JournalInput } from '../src/journal.js';
+import { fakeChain, T0, WALLET } from './helpers/chain.js';
 
-const WALLET = '0x1111111111111111111111111111111111111111';
-const T0 = Date.parse('2026-11-27T10:00:00Z');
 const dirs: string[] = [];
 afterEach(() => {
   for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true });
@@ -45,39 +42,6 @@ function journal(dir: string) {
   return { j, add };
 }
 
-/** Base Sepolia in memory: the sink "mines" each anchor at the chain's clock; the RPC answers like a node. */
-function fakeChain(address = WALLET) {
-  const clock = { t: T0 };
-  const txs = new Map<string, { tx: RpcTx; receipt: RpcReceipt | null; block: RpcBlock }>();
-  const nonces = new Map<string, number>();
-  let height = 1000;
-  const mine = (from: string, to: string, input: string, o: { status?: string; value?: string } = {}) => {
-    const nonce = nonces.get(from.toLowerCase()) ?? 0;
-    nonces.set(from.toLowerCase(), nonce + 1);
-    const hash = `0x${createHash('sha256').update(`${from}:${nonce}:${height}:${input}`).digest('hex')}`;
-    const n = `0x${(height++).toString(16)}`;
-    const block = { number: n, timestamp: `0x${Math.floor(clock.t / 1000).toString(16)}` };
-    const tx: RpcTx = { hash, from, to, value: o.value ?? '0x0', input, nonce: `0x${nonce.toString(16)}`, blockNumber: n, chainId: '0x14a34' };
-    txs.set(hash, { tx, receipt: { status: o.status ?? '0x1', blockNumber: n, gasUsed: '0x5a3c', effectiveGasPrice: '0xf4240' }, block });
-    return hash;
-  };
-  const sink: AnchorSink = {
-    async anchor(text: string) {
-      return { tx: mine(address, address, utf8Hex(text)), from: address };
-    },
-  };
-  const rpc: Rpc = {
-    async call<T>(method: string, params: unknown[]): Promise<T> {
-      const p0 = params[0] as string;
-      if (method === 'eth_getTransactionByHash') return (txs.get(p0)?.tx ?? null) as T;
-      if (method === 'eth_getTransactionReceipt') return (txs.get(p0)?.receipt ?? null) as T;
-      if (method === 'eth_getBlockByNumber') return [...txs.values()].find((x) => x.block.number === p0)!.block as T;
-      if (method === 'eth_getTransactionCount') return `0x${(nonces.get(p0.toLowerCase()) ?? 0).toString(16)}` as T;
-      throw new Error(`unexpected ${method}`);
-    },
-  };
-  return { clock, sink, rpc, txs, mine };
-}
 
 const rewriteDay = (dir: string, day: string, lines: string[]) => writeFileSync(join(dir, `${day}.jsonl`), lines.map((l) => `${l}\n`).join(''));
 const dayLines = (dir: string, day: string) => readFileSync(join(dir, `${day}.jsonl`), 'utf8').split('\n').filter(Boolean);
@@ -182,7 +146,7 @@ describe('Anchorer', () => {
   it('one anchoring process per journal', () => {
     const dir = tmp();
     expect(takeAnchorLock(dir, process.pid)).toEqual({ ok: true });
-    expect(takeAnchorLock(dir, process.pid + 1)).toEqual({ ok: false, heldBy: process.pid }); // the holder is alive
+    expect(takeAnchorLock(dir, process.pid + 1)).toMatchObject({ ok: false, heldBy: process.pid, lock: { pid: process.pid, v: 2 } }); // the holder is alive
     releaseAnchorLock(dir, process.pid);
     expect(takeAnchorLock(dir, process.pid + 1)).toEqual({ ok: true });
     writeFileSync(join(dir, '.anchor.lock'), JSON.stringify({ pid: 2 ** 30 })); // a holder that died

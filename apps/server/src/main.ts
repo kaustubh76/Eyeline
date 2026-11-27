@@ -6,7 +6,9 @@ import { WebSocketServer, type WebSocket } from 'ws';
 import { fmtPct, fmtPrice, ROLE_OF_BYTE, type ToGlasses } from '@eyeline/conversation-kit';
 import { config } from './config.js';
 import { loadDemo, runDemo } from './demo.js';
+import { describeAnchoring } from './anchor-service.js';
 import { registerDeskBot } from './desk/telegram.js';
+import { registerJournalBot } from './journal-bot.js';
 import { escapeHtml } from './integrations/telegram-bot.js';
 import { Pairing } from './pairing.js';
 import { Registry } from './registry.js';
@@ -57,6 +59,14 @@ if (services.desk) {
     (e) => log(`desk: ${(e as Error).message}`),
   );
 }
+
+/* ------------------------------ Journal on Base ------------------------------ */
+
+// The Coinbase wallet pins the decision journal (or follows the process that does, e.g. journal:anchor --watch).
+void services.anchors.start().then(
+  (st) => log(`journal: ${describeAnchoring(st)}`),
+  (e) => log(`journal: ${(e as Error).message}`),
+);
 
 /* ------------------------------ Telegram ------------------------------ */
 
@@ -111,6 +121,7 @@ if (services.bot) {
     return result;
   });
   if (services.desk) registerDeskBot(bot, services.desk, services.journal, services.store, { pilotStars: config.pilot.stars, log });
+  registerJournalBot(bot, services.journal, services.anchors, { log });
   // Poll only now that every handler exists: an early /book or button tap is never "unknown".
   bot.start();
   void bot.webhookUrl().then((url) => url && log(`telegram bot: a webhook is set (${new URL(url).host}), so polling gets no updates - remove it with deleteWebhook or use another bot`), () => undefined);
@@ -237,6 +248,7 @@ const shutdown = async () => {
   await Promise.all(registry.all().map((w) => (w.live ? w.stop('server stopped').catch(() => null) : null)));
   services.bot?.stop();
   services.desk?.stop();
+  await services.anchors.stop().catch(() => undefined); // a send in flight is recorded first
   await services.tgUser?.stop();
   process.exit(0);
 };

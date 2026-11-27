@@ -16,8 +16,11 @@ import { anchorsThisMonth, MONTHLY_BUDGET, pendingHeads, readAnchors, snapshotDa
 import { balanceOf, CHAIN_ID, fmtEth, NETWORK, publicRpc, serializeEip1559, utf8Hex, type Hex, type Rpc } from './base-sepolia.js';
 
 export const ACCOUNT_NAME = 'eyeline-journal';
+/** The simulator's and the e2e runs' wallet: pins their throwaway journals, never the real one. */
+export const DEMO_ACCOUNT_NAME = 'eyeline-demo';
 /** Coinbase allows only letters, digits, spaces, commas and periods here (50 max). */
 export const POLICY_DESCRIPTION = 'EYELINE journal anchors only';
+export const DEMO_POLICY_DESCRIPTION = 'EYELINE demo anchors only';
 /** A burn address: what the policy probe tries to pay, and the only contract typed data may name. */
 export const SINK: Hex = '0x000000000000000000000000000000000000dEaD';
 const CALL_TIMEOUT_MS = 30_000;
@@ -29,22 +32,39 @@ export interface WalletEnv {
   /** Informational (the SDK doesn't need it): shown so a key from another project stands out. */
   projectId?: string;
   anchorEveryMin: number;
+  /**
+   * JOURNAL_ANCHOR: `journal` (default) pins this server's journal with
+   * eyeline-journal; `demo` pins a throwaway journal with eyeline-demo (demo
+   * servers only, EYELINE_MOCK=1); `off`.
+   */
+  anchor: 'journal' | 'demo' | 'off';
+  /** The CDP account `anchor` uses. */
+  account: string;
+  /** CDP_IPV4=1: IPv4 first for Coinbase (a key whose IP allowlist holds only IPv4). The CLI always does it. */
+  ipv4: boolean;
 }
 
 /**
  * Coinbase's own CDP_* names first, then EYELINE's COINBASE_* names: the key id
  * (a UUID, `COINBASE_API_KEY_ID`) or an older key's full name (`COINBASE_API_KEY`,
- * `organizations/…/apiKeys/…`).
+ * `organizations/…/apiKeys/…`). In demo mode, DEMO_CDP_* (a key of a project of
+ * its own) wins when set, so a demo server need not hold the real wallet's key.
  */
 export function walletEnv(env: NodeJS.ProcessEnv = process.env): WalletEnv {
   const v = (k: string) => env[k]?.trim() || undefined;
   const every = Number(v('JOURNAL_ANCHOR_MIN') ?? 15);
+  const mode = v('JOURNAL_ANCHOR')?.toLowerCase();
+  const anchor = mode === 'demo' ? 'demo' : mode === 'off' || mode === '0' || mode === 'false' ? 'off' : 'journal';
+  const own = anchor === 'demo' && Boolean(v('DEMO_CDP_API_KEY_ID'));
   return {
-    keyId: v('CDP_API_KEY_ID') ?? v('COINBASE_API_KEY_ID') ?? v('COINBASE_API_KEY'),
-    keySecret: v('CDP_API_KEY_SECRET') ?? v('COINBASE_API_SECRET'),
-    walletSecret: v('CDP_WALLET_SECRET'),
-    projectId: v('CDP_PROJECT_ID') ?? v('COINBASE_PROJECT_ID'),
+    keyId: own ? v('DEMO_CDP_API_KEY_ID') : (v('CDP_API_KEY_ID') ?? v('COINBASE_API_KEY_ID') ?? v('COINBASE_API_KEY')),
+    keySecret: own ? v('DEMO_CDP_API_KEY_SECRET') : (v('CDP_API_KEY_SECRET') ?? v('COINBASE_API_SECRET')),
+    walletSecret: own ? v('DEMO_CDP_WALLET_SECRET') : v('CDP_WALLET_SECRET'),
+    projectId: own ? v('DEMO_CDP_PROJECT_ID') : (v('CDP_PROJECT_ID') ?? v('COINBASE_PROJECT_ID')),
     anchorEveryMin: Number.isFinite(every) && every >= 1 ? every : 15,
+    anchor,
+    account: anchor === 'demo' ? DEMO_ACCOUNT_NAME : ACCOUNT_NAME,
+    ipv4: /^(1|true|yes)$/i.test(v('CDP_IPV4') ?? ''),
   };
 }
 
@@ -67,7 +87,8 @@ export interface CdpLike {
     getAccount(o: { name: string }): Promise<CdpAccount>;
     getOrCreateAccount(o: { name: string }): Promise<CdpAccount>;
     updateAccount(o: { address: Hex; update: { accountPolicy?: string }; idempotencyKey?: string }): Promise<CdpAccount>;
-    sendTransaction(o: { address: Hex; network: typeof NETWORK; transaction: { to: Hex; value: bigint; data: Hex }; idempotencyKey?: string }): Promise<{ transactionHash: Hex }>;
+    /** `nonce` is serialized into the transaction when given; Coinbase fills in what's missing. */
+    sendTransaction(o: { address: Hex; network: typeof NETWORK; transaction: { to: Hex; value: bigint; data: Hex; nonce?: number }; idempotencyKey?: string }): Promise<{ transactionHash: Hex }>;
     requestFaucet(o: { address: string; network: typeof NETWORK; token: 'eth'; idempotencyKey?: string }): Promise<{ transactionHash: string }>;
   };
   policies: {
@@ -93,16 +114,20 @@ export type SimulationInput =
 
 /**
  * The real client. Loaded lazily, so the proof and the tests never need the SDK.
- * Process-wide side effects, on purpose:
- * - IPv4 first, and no racing to IPv6 after 250 ms. A key whose IP allowlist
- *   holds only this machine's IPv4 address (EYELINE's first key did) is answered
- *   401 from IPv6, which api.cdp.coinbase.com also resolves to. Harmless otherwise.
+ * Process-wide side effects:
+ * - With `ipv4` (the CLI always; the server only with CDP_IPV4=1): IPv4 first,
+ *   and no racing to IPv6 after 250 ms. A key whose IP allowlist holds only this
+ *   machine's IPv4 address (EYELINE's first key did) is answered 401 from IPv6,
+ *   which api.cdp.coinbase.com also resolves to. The server leaves DNS alone by
+ *   default: it would change every other connection too (speech, market data).
  * - The SDK's usage and error analytics (which send the key id to Coinbase) off.
  */
-export async function realCdp(env: WalletEnv = walletEnv()): Promise<CdpLike> {
+export async function realCdp(env: WalletEnv = walletEnv(), o: { ipv4?: boolean } = {}): Promise<CdpLike> {
   if (!env.keyId || !env.keySecret) throw new Error('no Coinbase API key: set COINBASE_API_KEY_ID and COINBASE_API_SECRET (or CDP_API_KEY_ID/SECRET)');
-  dns.setDefaultResultOrder('ipv4first');
-  net.setDefaultAutoSelectFamily(false);
+  if (o.ipv4 ?? env.ipv4) {
+    dns.setDefaultResultOrder('ipv4first');
+    net.setDefaultAutoSelectFamily(false);
+  }
   process.env.DISABLE_CDP_USAGE_TRACKING = 'true';
   process.env.DISABLE_CDP_ERROR_REPORTING = 'true';
   const { CdpClient } = await import('@coinbase/cdp-sdk');
@@ -135,10 +160,10 @@ function withTimeouts<T extends object>(target: T, ms = CALL_TIMEOUT_MS): T {
  * signatures of any kind (those could be broadcast somewhere else). Coinbase
  * rejects an operation that has rules when none of them match.
  */
-export function anchorPolicy(self: Hex) {
+export function anchorPolicy(self: Hex, description = POLICY_DESCRIPTION) {
   return {
     scope: 'account' as const,
-    description: POLICY_DESCRIPTION,
+    description,
     rules: [
       {
         action: 'accept' as const,
@@ -223,6 +248,11 @@ export class CoinbaseWallet {
     readonly name = ACCOUNT_NAME,
   ) {}
 
+  /** Each wallet's own anchors-only policy, found again by this description. */
+  get policyDescription(): string {
+    return this.name === DEMO_ACCOUNT_NAME ? DEMO_POLICY_DESCRIPTION : POLICY_DESCRIPTION;
+  }
+
   /** The wallet's address; `create` makes it on first use (setup only). */
   async address(o: { create?: boolean } = {}): Promise<Hex> {
     if (this.self) return this.self;
@@ -237,9 +267,9 @@ export class CoinbaseWallet {
     this.self = acct.address;
     for (const id of acct.policies ?? []) {
       const p = await this.cdp.policies.getPolicyById({ id });
-      if (p.description === POLICY_DESCRIPTION) return { id, created: false };
+      if (p.description === this.policyDescription) return { id, created: false };
     }
-    const p = await this.cdp.policies.createPolicy({ policy: anchorPolicy(acct.address), idempotencyKey: uuidKey('policy', acct.address) });
+    const p = await this.cdp.policies.createPolicy({ policy: anchorPolicy(acct.address, this.policyDescription), idempotencyKey: uuidKey('policy', acct.address) });
     await this.cdp.evm.updateAccount({ address: acct.address, update: { accountPolicy: p.id }, idempotencyKey: uuidKey('attach', acct.address, p.id) });
     return { id: p.id, created: true };
   }
@@ -302,14 +332,20 @@ export class CoinbaseWallet {
     return bal;
   }
 
-  /** Pin `text` on Base Sepolia: a 0 ETH transaction to itself carrying the text. */
-  async anchor(text: string): Promise<{ tx: Hex; from: Hex }> {
+  /**
+   * Pin `text` on Base Sepolia: a 0 ETH transaction to itself carrying the text.
+   * With `nonce`, the transaction can only be the wallet's transaction number
+   * `nonce`: a second send of anything else with it fails on chain. The nonce
+   * is part of the idempotency key, so the same request always means the same
+   * transaction.
+   */
+  async anchor(text: string, o: { nonce?: number } = {}): Promise<{ tx: Hex; from: Hex }> {
     const self = await this.address();
     const r = await this.cdp.evm.sendTransaction({
       address: self,
       network: NETWORK,
-      transaction: { to: self, value: 0n, data: utf8Hex(text) },
-      idempotencyKey: uuidKey('anchor', self, text),
+      transaction: { to: self, value: 0n, data: utf8Hex(text), ...(o.nonce !== undefined ? { nonce: o.nonce } : {}) },
+      idempotencyKey: uuidKey('anchor', self, o.nonce ?? '-', text),
     });
     return { tx: r.transactionHash, from: self };
   }
@@ -331,7 +367,7 @@ export async function coinbaseDoctor(journalDir: string, o: { env?: WalletEnv; c
   const now = o.now?.() ?? Date.now();
   try {
     const cdp = o.cdp ?? (await realCdp(env));
-    const acct = await cdp.evm.getAccount({ name: ACCOUNT_NAME }).catch((e: unknown) => {
+    const acct = await cdp.evm.getAccount({ name: env.account }).catch((e: unknown) => {
       if (isNotFound(e)) return null;
       throw e;
     });
@@ -356,6 +392,33 @@ export async function coinbaseDoctor(journalDir: string, o: { env?: WalletEnv; c
     for (const a of alarms) parts.push(`ALARM ${a.day}: ${a.reason}`);
     const ok = Boolean(env.walletSecret && acct.policies?.length && last && !stale && !alarms.length && bal !== 0n);
     return { ok, detail: parts.join(' | ') };
+  } catch (e) {
+    return { ok: false, detail: explainCdpError(e) };
+  }
+}
+
+/**
+ * The demo wallet's doctor line, or null when there is none (read-only). It
+ * pins the simulator's and the e2e runs' throwaway journals, never the real one.
+ */
+export async function coinbaseDemoDoctor(o: { env?: WalletEnv; cdp?: CdpLike; rpc?: Rpc; usedThisMonth?: number; capMonth?: number } = {}): Promise<{ ok: boolean; detail: string } | null> {
+  const env = o.env ?? walletEnv({ ...process.env, JOURNAL_ANCHOR: 'demo' });
+  if (!env.keyId || !env.keySecret) return null;
+  try {
+    const cdp = o.cdp ?? (await realCdp(env));
+    const acct = await cdp.evm.getAccount({ name: DEMO_ACCOUNT_NAME }).catch((e: unknown) => {
+      if (isNotFound(e)) return null;
+      throw e;
+    });
+    if (!acct) return null;
+    const bal = await balanceOf(o.rpc ?? publicRpc(), acct.address).catch(() => undefined);
+    const parts = [
+      `${short(acct.address)} on Base Sepolia (testnet): pins the simulator's and e2e runs' throwaway journals`,
+      bal === undefined ? 'balance unknown (RPC down)' : `${fmtEth(bal)} ETH`,
+      acct.policies?.length ? 'policy: anchors only' : 'NO policy: npm run wallet:setup -- --demo',
+      ...(o.usedThisMonth !== undefined ? [`${o.usedThisMonth}/${o.capMonth ?? 50} demo pins this month`] : []),
+    ];
+    return { ok: Boolean(acct.policies?.length && bal !== 0n), detail: parts.join(' | ') };
   } catch (e) {
     return { ok: false, detail: explainCdpError(e) };
   }

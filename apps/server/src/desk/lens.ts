@@ -171,7 +171,7 @@ export class DeskLens {
   async view(): Promise<Card> {
     const hs = await this.desk.health();
     const best = hs.length < 3 ? (await this.desk.opportunities(1).catch(() => []))[0] : undefined;
-    return deskViewCard(hs, this.host.nowMs(), { fundingTodayUsd: this.desk.fundingToday(), best });
+    return deskViewCard(hs, this.host.nowMs(), { fundingTodayUsd: this.desk.fundingToday(), best, journal: true });
   }
 
   /** The best carry right now, as an ambient card (null when nothing clears the bar). */
@@ -185,8 +185,9 @@ export class DeskLens {
    * (real testnet legs where configured); after it opens, a scripted price
    * shock labelled DEMO walks the short leg to 7% from its liquidation so the
    * guard fires. Waits for the wearer's taps; the shock is cleared after.
+   * True when it ran to the end (both legs trimmed).
    */
-  async demo(waitFor: (pred: () => boolean, ms: number) => Promise<boolean>): Promise<void> {
+  async demo(waitFor: (pred: () => boolean, ms: number) => Promise<boolean>): Promise<boolean> {
     this.host.push(await this.view());
     await waitFor(() => false, 3500);
     // A pair you just opened from the lens (e.g. by voice in a conversation) is the one the shock hits.
@@ -204,7 +205,10 @@ export class DeskLens {
       if (best) this.host.push(carryCard(best.carry, this.host.nowMs(), { sizeUsd: 200, realized24hAprPct: best.realized24hAprPct }));
       else await this.offer('SOL', 200, { venues, byVoice: false });
     }
-    if (!(await waitFor(() => Boolean(fresh()), 60_000))) return this.host.toast('desk demo: no pair opened');
+    if (!(await waitFor(() => Boolean(fresh()), 60_000))) {
+      this.host.toast('desk demo: no pair opened');
+      return false;
+    }
     const pair = fresh()!;
     const symbol = pair.symbol;
     await waitFor(() => false, 4000);
@@ -213,9 +217,11 @@ export class DeskLens {
     const liq = h?.short.liqPx ?? pair.short.entryPx * 1.328;
     this.desk.board.setDemoShock(symbol, liq / (1.07 * mark)); // short leg 7% from liquidation
     this.host.journal.record({ event: 'guard', actor: 'system', symbol, pair: pair.id, reason: 'DEMO: scripted price shock for the video', data: { factor: round(liq / (1.07 * mark), 4) } }, this.host.log);
+    const shortQty = pair.short.qty; // a number: the pair book hands out the live object, which the trim changes in place
     await this.desk.tick();
-    await waitFor(() => (this.desk.pairs.get(pair.id)?.short.qty ?? 0) < pair.short.qty, 60_000);
+    const trimmed = await waitFor(() => (this.desk.pairs.get(pair.id)?.short.qty ?? 0) < shortQty, 60_000);
     this.desk.board.setDemoShock(symbol, 1);
+    return trimmed;
   }
 
   /** Real testnet legs first for the demo pair, else the board's best tradable pair. */

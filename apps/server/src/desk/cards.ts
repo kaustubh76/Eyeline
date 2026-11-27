@@ -154,8 +154,8 @@ export function flipCard(h: PairHealth, nowMs: number): Card {
   };
 }
 
-/** Swipe view: the whole desk in three lines. */
-export function deskViewCard(hs: PairHealth[], nowMs: number, o: { fundingTodayUsd: number; best?: Carry | null }): Card {
+/** Swipe view: the whole desk in three lines. `journal`: a tap opens the decision journal and its pins on Base. */
+export function deskViewCard(hs: PairHealth[], nowMs: number, o: { fundingTodayUsd: number; best?: Carry | null; journal?: boolean }): Card {
   const net = hs.reduce((a, h) => a + h.netUsd, 0);
   const lines = hs.length
     ? [...hs]
@@ -174,7 +174,10 @@ export function deskViewCard(hs: PairHealth[], nowMs: number, o: { fundingTodayU
     entityKey: 'view:desk',
     title: `DESK ${hs.length} pair${hs.length === 1 ? '' : 's'} | ${usd(o.fundingTodayUsd)} today`,
     lines,
-    actions: [{ gesture: 'double_click', label: 'close', intent: { type: 'dismiss' } }],
+    actions: [
+      ...(o.journal ? [{ gesture: 'click' as const, label: 'journal', intent: { type: 'custom' as const, name: 'journal_view' } }] : []),
+      { gesture: 'double_click', label: 'close', intent: { type: 'dismiss' } },
+    ],
     createdAtMs: nowMs,
   };
 }

@@ -40,6 +40,7 @@ import { VoiceTeacher, VoiceTester, type VoiceActivity, type VoiceUi } from './v
 import type { StoredVoiceprint } from './voice-store.js';
 import type { DeskEvent } from './desk/desk.js';
 import { DeskLens } from './desk/lens.js';
+import { JOURNAL_VIEW_KEY, journalCard, notPinnedCard, pinnedCard, pinningCard } from './journal-cards.js';
 
 export interface StartOptions {
   scripted?: ScriptedStt;
@@ -189,7 +190,28 @@ export class Wearer {
       }
       return pred();
     };
-    await this.desk.demo(waitFor);
+    if (!(await this.desk.demo(waitFor))) return;
+    // The last beat: every decision of the demo is in the journal, and a tap pins it on Base.
+    await waitFor(() => false, 3000);
+    this.showJournal();
+  }
+
+  /** The decision journal and its pins on Base (tap on the Desk view, and the Desk demo's last beat). */
+  showJournal(): void {
+    this.engine.push(journalCard(this.s.anchors.status(), this.engine.nowMs));
+  }
+
+  /** "Pin now": the Coinbase wallet pins today's journal on Base Sepolia, or the lens says why not. */
+  private async pinJournal(): Promise<void> {
+    const st = this.s.anchors.status();
+    if (st.mode === 'off') return this.engine.push(notPinnedCard({ ok: false, code: 'off', detail: st.reason ?? 'pinning is off' }, this.engine.nowMs));
+    const pinning = pinningCard(st, this.engine.nowMs);
+    this.engine.push(pinning);
+    const r = await this.s.anchors.pinNow();
+    const card = r.ok ? pinnedCard(r, this.s.anchors.status(), this.engine.nowMs) : notPinnedCard(r, this.engine.nowMs);
+    // A late answer never covers what came up meanwhile (a decision, a guard): then it's a status line.
+    if (this.engine.current?.id === pinning.id) this.engine.push(card);
+    else this.toast(r.ok ? `pinned on Base: block ${r.block}` : `not pinned: ${r.detail}`.slice(0, 60));
   }
 
   /* ------------------------------ plumbing ------------------------------ */
@@ -676,6 +698,8 @@ export class Wearer {
         if (intent.name === 'desk_offer') return this.desk?.offer(String(p['symbol']), Number(p['usd']) || undefined, { venues: { short: p['short'] as never, long: p['long'] as never } });
         if (intent.name === 'desk_open') return this.desk?.open(p, card);
         if (intent.name === 'desk_trim') return this.desk?.trim(p, card);
+        if (intent.name === 'journal_view') return this.showJournal();
+        if (intent.name === 'journal_pin') return this.pinJournal();
         if (intent.name === 'send_reply') return this.sendReply(String(p['key']), String(p['text']));
         if (intent.name === 'review_followup') return this.reviewFollowup(String(p['recapId']));
         if (intent.name === 'send_followup') {
@@ -1027,7 +1051,7 @@ export class Wearer {
     const key = this.engine.current?.entityKey ?? '';
     const views = this.desk ? VIEWS : VIEWS.filter((v) => v !== 'desk');
     const of = (v: ViewName) => views.indexOf(v);
-    const at = key === 'view:book' ? of('book') : key === 'view:desk' ? of('desk') : key.startsWith('tg:') || key === 'view:inbox' ? of('inbox') : key === 'brief' ? of('brief') : dir > 0 ? -1 : views.length;
+    const at = key === 'view:book' ? of('book') : key === 'view:desk' || key === JOURNAL_VIEW_KEY ? of('desk') : key.startsWith('tg:') || key === 'view:inbox' ? of('inbox') : key === 'brief' ? of('brief') : dir > 0 ? -1 : views.length;
     await this.showView(views[(at + dir + views.length) % views.length]!);
   }
 
