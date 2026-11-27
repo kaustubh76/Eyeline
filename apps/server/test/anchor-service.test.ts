@@ -116,7 +116,7 @@ describe('AnchorService: which journal, with which wallet', () => {
 });
 
 describe('AnchorService: the owner', () => {
-  it('pins on schedule (never at start), when asked (a minute apart), and numbers each anchor', async () => {
+  it('pins on schedule (never at start), when asked (asked pins a minute apart), and numbers each anchor', async () => {
     const w = world();
     w.add(w.realDir, 2);
     const s = w.service(w.realDir);
@@ -125,16 +125,20 @@ describe('AnchorService: the owner', () => {
     expect(readAnchors(w.realDir)).toHaveLength(0); // a restart (tsx watch) pins nothing: due one interval on
     w.chain.clock.t += 15 * 60_000;
     await s.poll();
-    expect(readAnchors(w.realDir)).toHaveLength(1);
+    expect(readAnchors(w.realDir)).toHaveLength(1); // the scheduled pin
     w.add(w.realDir, 1);
     requestPin(w.realDir, process.pid + 1);
-    await s.poll(); // asked, but within a minute of the last pin
-    expect(readAnchors(w.realDir)).toHaveLength(1);
+    await s.poll(); // a tap right after a scheduled pin is served at once (the lens waits 45 s at most)
+    expect(readAnchors(w.realDir)).toHaveLength(2);
+    w.add(w.realDir, 1);
+    requestPin(w.realDir, process.pid + 1);
+    await s.poll(); // a second tap within a minute of the first waits
+    expect(readAnchors(w.realDir)).toHaveLength(2);
     w.chain.clock.t += 61_000;
     await s.poll();
     const recs = readAnchors(w.realDir);
-    expect(recs).toHaveLength(2);
-    expect(recs.map((r) => Number(w.chain.txs.get(r.tx)!.tx.nonce))).toEqual([0, 1]);
+    expect(recs).toHaveLength(3);
+    expect(recs.map((r) => Number(w.chain.txs.get(r.tx)!.tx.nonce))).toEqual([0, 1, 2]);
     expect((await w.proof(w.realDir)).ok).toBe(true);
     await s.stop();
     expect(existsSync(join(w.realDir, '.anchor.lock'))).toBe(false);

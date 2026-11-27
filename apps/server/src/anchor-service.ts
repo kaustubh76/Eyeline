@@ -188,7 +188,8 @@ export class AnchorService {
   /** The send itself (until it is recorded or failed): what stop() waits for. */
   private sending: Promise<unknown> | null = null;
   private dueAt = Infinity;
-  private lastSendAt = 0;
+  /** The last pin someone asked for (a tap, a request): asked pins are a minute apart; scheduled ones don't count. */
+  private lastAskedAt = 0;
   private lastFee?: bigint;
   private lastGasCheckAt = 0;
   private lastClaimAt = 0;
@@ -379,9 +380,9 @@ export class AnchorService {
       if (r.code === 'nothing_new') this.log(r.detail);
       return;
     }
-    if (pinRequested(this.o.dir) && now - this.lastSendAt >= MIN_GAP_MS) {
+    if (pinRequested(this.o.dir) && now - this.lastAskedAt >= MIN_GAP_MS) {
       clearPinRequest(this.o.dir);
-      await this.pin();
+      if ((await this.pin()).record) this.lastAskedAt = now;
       return;
     }
     void this.gas();
@@ -395,9 +396,12 @@ export class AnchorService {
     if (this.busy) return this.busy;
     const st = this.status();
     if (!st.pending && !readInflight(this.o.dir)) return { ok: false, code: 'nothing_new', detail: st.today.entries ? `${st.today.day} entries 1-${st.today.pinned} are already pinned` : 'no entries today' };
-    const wait = MIN_GAP_MS - (this.now() - this.lastSendAt);
-    if (this.lastSendAt && wait > 0) return { ok: false, code: 'too_soon', detail: `one pin a minute: try again in ${Math.ceil(wait / 1000)} s` };
-    return this.pin();
+    const wait = MIN_GAP_MS - (this.now() - this.lastAskedAt);
+    if (this.lastAskedAt && wait > 0) return { ok: false, code: 'too_soon', detail: `one pin a minute: try again in ${Math.ceil(wait / 1000)} s` };
+    const asked = this.now();
+    const r = await this.pin();
+    if (r.record) this.lastAskedAt = asked;
+    return r;
   }
 
   /** The CLI's one-shot `journal:anchor`: pin now if anything is new, as the owner. */
@@ -431,7 +435,6 @@ export class AnchorService {
         return { ok: false, code: (r.refusal as PinCode) ?? 'error', detail: r.reason };
       }
       const sent = r.sent!;
-      this.lastSendAt = this.now();
       this.resendFailures = 0;
       if (this.mode === 'demo') {
         this.demoUsed++;
