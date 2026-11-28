@@ -44,7 +44,7 @@ Crypto professionals who hedge or run carry across exchanges: small desks, fund 
   - "Funding on SOL is crazy" is checked against every live venue, naming them.
   - Your own "trim half my SOL" becomes a framed decision.
   - The recap and the follow-up DM go out on Telegram, as you.
-- **Telegram (read-only for money):** desk alerts, `/desk`, `/carry`, `/journal` (CSV), and `/pilot`, the $5 pilot as a 30-day Telegram Stars subscription.
+- **Telegram (read-only for money):** desk alerts, `/desk`, `/carry`, `/journal` (CSV and its Base pin), `/proof` (checks the newest anchor on chain), and `/pilot`, the $5 pilot as a 30-day Telegram Stars subscription.
 
 ## Business
 
@@ -63,14 +63,14 @@ Crypto professionals who hedge or run carry across exchanges: small desks, fund 
 - **Both legs or none:** the second leg fails, so the first is unwound; the unwind fails too, so `UNHEDGED` goes to the lens and Telegram, never silently.
 - **The guard never trades by itself. Telegram never trades.** A tap executes only the exact card (id + revision) the wearer saw for ≥ 400 ms, with a 1.2 s cancel window. Legs are capped at $500 each.
 - **No verdicts from synthetic or stale data.**
-- **Decision journal:** every offer, tap, refusal, cancel, fill, unwind, guard and funding settlement goes into a SHA-256 hash chain that `npm run journal:verify` checks. It stores only the wearer's own words. Heads are pinned on Base Sepolia every 15 min (when the journal changed), so a regenerated day fails `npm run journal:proof`. The wallet is locked by a Coinbase policy to 0 ETH self-sends on Base Sepolia (payments and signatures rejected).
+- **Decision journal:** every offer, tap, refusal, cancel, fill, unwind, guard and funding settlement goes into a SHA-256 hash chain that `npm run journal:verify` checks. It stores only the wearer's own words. Heads are pinned on Base Sepolia every 15 min (when the journal changed), so a regenerated day fails `npm run journal:proof`. The wallet is locked by a Coinbase policy to 0 ETH self-sends on Base Sepolia (payments and signatures rejected). The server pins its own journal, or asks the watcher to; the lens shows it (tap the Desk view, then tap to pin now).
 - **Privacy:** audio is never stored. Your voiceprint is numbers only, on your own server. Telegram content never goes to an AI.
 
 ## Built and verified
 
 TypeScript monorepo: G2 plugin (Even Hub SDK 0.0.16), Node server, MIT-licensed `@eyeline/conversation-kit`.
 
-- **289 unit tests** (kit 98, glasses 15, server 176):
+- **338 unit tests** (kit 98, glasses 15, server 225):
   - Hyperliquid's official signing vectors
   - the carry math across 1 h, 4 h, 8 h and continuous funding
   - both-legs-or-none with refusing venues
@@ -79,8 +79,8 @@ TypeScript monorepo: G2 plugin (Even Hub SDK 0.0.16), Node server, MIT-licensed 
   - journal tamper detection
   - the voice truth table
 - **15-check end-to-end** over the real WebSocket, including a dropped connection resumed mid-conversation.
-- **13-check Desk end-to-end** on live order books: decision, both fills, guard, trim both, and the journal verifying.
-- **Runs on the real glasses runtime in the Even Hub simulator**, with real taps: 11 checks for the café meeting, 6 for the Desk demo.
+- **17-check Desk end-to-end** on live order books: decision, both fills, guard, trim both, the journal verifying, and it ends with the journal pinned on Base Sepolia (by a separate demo wallet) and checked by `journal:proof`.
+- **Runs on the real glasses runtime in the Even Hub simulator**, with real taps: 11 checks for the café meeting, 10 for the Desk demo through the journal pin.
 - **A reproducible voice-separation evaluation** (`docs/VOICE.md`).
 
 ## Feature requests (up to 5)

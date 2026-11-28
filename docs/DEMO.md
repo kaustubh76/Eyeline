@@ -12,10 +12,10 @@ The jury scores usefulness (30%), read & write (25%), execution (20%), display/v
    - **Hyperliquid testnet:** authorize the API wallet at app.hyperliquid-testnet.xyz/API and claim mock USDC.
    - The doctor's `desk legs` line then says `HL testnet + Deribit testnet`, and the SOL pair fills on two real testnets.
    - Without them, legs trade on paper twins against live books, labelled `paper` on the lens.
-3. **Telegram:** set the bot token and send `/start` once. Have `/desk`, `/journal` and `/pilot` ready to show.
+3. **Telegram:** set the bot token and send `/start` once. Have `/desk`, `/journal`, `/proof` and `/pilot` ready to show.
 4. **Paper desk:** keep the paper desk running since day one, through `npm run desk:run -- --experiment 3 --usd 1000` or the server itself. Stop `desk:run` before starting the server so the server owns the desk. Its numbers are the "+$X today" in shot 1.
-5. **Start the stack:** run `npm run dev:server`, `npm run dev:glasses` and `npm run sim`, then pair once. Arrange the simulator on the left and Telegram desktop on the right.
-6. **Dry run:** `npm run e2e:desk` (13 checks) and `node apps/glasses/scripts/sim-desk.mjs` (6 checks).
+5. **Start the stack:** run `npm run dev:server`, `npm run dev:glasses` and `npm run sim`, then pair once. Leave `npm run journal:anchor -- --watch` running: a tap on the journal card asks it to pin now (without it, the server pins by itself). Arrange the simulator on the left and Telegram desktop on the right.
+6. **Dry run:** `npm run e2e:desk` (17 checks) and `node apps/glasses/scripts/sim-desk.mjs` (10 checks). Both end by pinning their throwaway journal with a separate demo wallet; create it once with `npm run wallet:setup -- --demo`.
 7. **Keep the simulator window visible.** macOS pauses hidden web views.
 
 ## Shot list
@@ -26,9 +26,9 @@ The jury scores usefulness (30%), read & write (25%), execution (20%), display/v
 | 0:15–0:40 | Menu → **Start conversation**. The other person: "Funding on SOL is crazy right now." The lens shows `OK/NO: funding is … on 4 of 5 venues` with `source: Bybit +0.010% \| HL -0.008% /8h` | "Every claim is checked against every venue, by name. And that spread between Bybit and Hyperliquid is money." |
 | 0:40–1:10 | You: "Put on the SOL carry, 200 a leg." Framed `▶ OPEN SOL CARRY $200/LEG?` · `short Deribit testnet \| long HL testnet`. **Swipe** to $300, back to $200, **tap**. `SENDING 2 LEGS` then `DONE: SOL PAIR OPEN` with both fills | "My words become a two-leg decision. One tap: both legs, two real exchanges. If the second leg failed, the first would be unwound automatically." |
 | 1:10–1:45 | Menu → **Desk demo**. The scripted shock hits the pair you just opened. `▶ SOL SHORT LEG 7% FROM LIQ` interrupts · `Deribit testnet \| liq … \| mark …` · `DEMO PRICE \| HL testnet leg +$48, safe`. **Tap** `trim both 25%`, then `DONE: TRIMMED BOTH 25%` · `hedge intact` | "This is the moment that costs money: one leg about to be liquidated while its hedge is fine. Margin is siloed per exchange, so single-venue tools can't see it. One tap trims both legs together." |
-| 1:45–2:15 | Telegram desktop: the alert that arrived during the shock, then `/desk` (pairs, funding, fees, net, distance to liquidation) and `/journal`, which sends the CSV. Terminal: `npm run journal:verify` prints `OK` | "Away from the glasses, Telegram tells me; it never trades. Every offer, tap, fill and alert is in a hash-chained journal. Edit one line and verification breaks." |
+| 1:45–2:15 | The journal card follows on the lens: today's entries, how many are pinned, the wallet `0xc05A…F005`. **Tap**: `PINNING ON BASE`, then `PINNED ON BASE: BLOCK n` about 10 s later. Then Telegram desktop: the alert that arrived during the shock, `/desk` (pairs, funding, fees, net, distance to liquidation), `/journal` (the CSV and its pin) and `/proof` | "Every offer, tap, fill and alert goes into a hash-chained journal, and one more tap pins it on Base with EYELINE's Coinbase wallet. Away from the glasses, Telegram tells me; it never trades. Rewrite one line, or the whole day, and the proof fails." |
 | 2:15–2:40 | `docs/BUSINESS.md` section 7: the live paper desk's rule and its numbers, then `/pilot` → the Stars subscription sheet | "The engine has run a paper desk on live data since Thursday, under a fixed rule, reported whatever the result. That night it lived this exact moment: the guard went urgent, nobody was there to tap, and the Bybit leg was liquidated while its hedge was fine. The pilot is five dollars a month, paid in Telegram." |
-| 2:40–3:00 | Split: the safety list, `npm test` (289), `npm run e2e:desk` (13/13) | "Testnet or paper only, enforced in code. Both legs or none. Money moves only on a tap of the exact card you saw." |
+| 2:40–3:00 | Split: the safety list, `npm test` (338), `npm run e2e:desk` (17/17) | "Testnet or paper only, enforced in code. Both legs or none. Money moves only on a tap of the exact card you saw." |
 
 ### If the real testnet legs aren't set up
 

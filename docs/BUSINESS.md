@@ -85,15 +85,33 @@ The two moments that cost money, a leg near liquidation and a flip, arrive when 
    - Bybit's public mark-price candles catch a wick between two 30 s samples, or a gap while the desk was down.
    - That code booked the EVAA liquidation above from Bybit's history. The journal entry carries both the moment it happened and the time it was booked.
 
+**A third gap, found and fixed on Nov 28 08:16: a coin opened a second time got its first fills back.**
+- **What happened:** the experiment named its orders by coin alone. A paper venue returns the old fill for an order name it has seen (one card, one fill), so no position was opened when TRUMP reopened (Nov 27 18:23) and WLFI reopened (Nov 28 05:23). Both pairs were recorded on their first opens' fills.
+- **Why it showed:** WLFI really had fallen 54% since (0.0414 to 0.0191 on Bybit). Its replayed long at 0.0417 was booked as liquidated in the same second, and its short as a +$545 gain. The status line said **+$99.42**; the real result was **−$108.65**.
+- **The fix:**
+  - Both pairs are now void: journaled once with the reason, kept for the record, and left out of every total, including the funding shown on the lens and in Telegram.
+  - Each open now gets its own order name.
+  - The executor refuses any fill that already belongs to a pair.
+
 The rule itself did not change, and nothing was rewritten: the journal is append-only and `npm run journal:verify` passes.
 
 | As of (UTC) | Pairs | Funding booked | Fees | Price (both legs) | Net | Journal |
 |---|---|---|---|---|---|---|
 | Nov 27 06:32 | 3 opened. EVAA unhedged after its long leg's liquidation; its Binance short closes once Binance's book answers | −$15.07 | −$3.15 | −$83.92 | **−$102.14** | verifies |
 | Nov 27 07:10 | 3 opened, 2 closed by the rule: SKHYNIX on its flip (−$10.12) and EVAA's leftover Binance short (−$79.56). CC open. The two free slots refill at the rule's next 30-min check | −$15.07 | −$4.62 | −$70.96 | **−$90.66** | verifies |
+| Nov 27 11:15 | 7 opened, 4 closed by the rule. JUP and WLFI opened at 07:22 and closed on flips at 08:01, 39 min in (−$6.24 together). NEAR and TRUMP took the free slots. CC, NEAR and TRUMP are open | −$14.92 | −$10.62 | −$74.18 | **−$99.72** | verifies |
+| Nov 28 08:16 | 9 opened, 9 closed by the rule, plus the 2 void pairs, not counted. Since 11:15, CC, NEAR, TRUMP, WLD and XPL closed on flips. None open; the rule refills at its next 30-min check | −$14.05 | −$17.52 | −$77.07 | **−$108.65** | verifies |
 | _final row at submission, from `npm run desk:run -- --status`_ | | | | | | |
 
-**What day one shows:** the carry itself was not where the money went. It went in the exact moment EYELINE is built for: one leg liquidated while its hedge was fine, minutes after the guard went urgent, with nobody there to tap.
+**What day one shows:**
+1. **The carry itself was not where the money went.** It went in the exact moment EYELINE is built for: one leg liquidated while its hedge was fine, minutes after the guard went urgent, with nobody there to tap.
+2. **A single reading right after a settlement is noise.** JUP and WLFI closed on one reading taken 77 s after Bybit's 08:00 settlement on Nov 27:
+   - Bybit's predicted rate swung to −0.040%/4h on JUP and −0.023%/4h on WLFI, a carry of −57% and −23% APR.
+   - Both came back: WLFI was at +34% by 08:08 and JUP at +17% by 08:21.
+   - The fixed rule closed both pairs anyway, paying a second round of fees for 39 minutes of carry.
+   - CC's flip right after the 08:00 settlement on Nov 26 (−89%) had the same pattern. SKHYNIX's flip was real: two Binance settlements then cost its short $19.16.
+   - Day two again: four of the five later flip closes came within 100 s after a top-of-hour settlement (NEAR 15:00:39, TRUMP 16:01:40, WLD 05:00:44, XPL 08:00:17).
+   - The product's flip card should wait for a second reading outside the settlement minute. The experiment keeps its rule as written.
 
 **Survey** ([SURVEY.md](SURVEY.md)): 5 questions to crypto contacts, ending with the pilot ask. Only real answers appear here.
 
