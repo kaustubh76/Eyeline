@@ -322,6 +322,28 @@ describe('the Coinbase trading wallet (Base Sepolia swaps)', () => {
     expect(await v.selfCheck()).toMatchObject({ ok: true }); // a self-check never sells
   });
 
+  it("the server's stop watch sells a crossed stop on its own, and reads nothing while no stop is set", async () => {
+    const w = world();
+    const v = w.venue();
+    let reads = 0;
+    const call = w.rpc.call.bind(w.rpc);
+    w.rpc.call = (async (m: string, p: unknown[]) => (reads++, call(m, p))) as typeof w.rpc.call;
+    await v.watchStops();
+    expect(reads).toBe(0); // no stop: no RPC, no Coinbase
+    await v.open('ETH', 'long', 5, 1600, { clientOrderId: 'o' });
+    w.st.mark = 1620;
+    await v.watchStops();
+    expect(w.swaps).toHaveLength(1); // above the stop: kept
+    w.st.mark = 1590;
+    w.st.y *= 1590 / 1650;
+    await v.watchStops();
+    expect(w.swaps).toHaveLength(2);
+    expect(w.weth()).toBe(0);
+    reads = 0;
+    await v.watchStops();
+    expect(reads).toBe(0); // the stop is gone with the position
+  });
+
   it('a stop above the market is refused, the buy still fills', async () => {
     const w = world();
     const f = await w.venue().open('ETH', 'long', 5, 1700, { clientOrderId: 'x' });

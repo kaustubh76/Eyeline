@@ -418,6 +418,16 @@ export class CoinbaseWalletSpot implements Exchange {
     return [{ symbol: 'ETH', side: 'long', size: Number(size.toFixed(6)), entry: entry ?? px, mark: px, leverage: 1, unrealizedPnl: pnl, pnlPct: entry ? (px / entry - 1) * 100 : 0 }];
   }
 
+  /**
+   * The server's stop watch (every minute): a stop the market crossed is sold
+   * then, not only when EYELINE next reads the book. Reads nothing while no
+   * stop is set; spends Coinbase operations only when a stop fires.
+   */
+  watchStops(): Promise<void> {
+    if (!Object.keys(this.load().stops).length) return Promise.resolve();
+    return this.serial(() => this.settleStops());
+  }
+
   /** A watched stop the market crossed: sell all of it (inside the queue). */
   private async settleStops(): Promise<void> {
     const s = this.load();

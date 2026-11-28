@@ -271,6 +271,8 @@ export async function buildServices(config: Config, rootDir: string, log: (m: st
     log(`exchange: ${wallet.venue} | ${check.lines.join(' | ')}${check.todo ? ` | TODO: ${check.todo}` : ''}`);
     if (!check.ok) return log(`exchange: Coinbase wallet self-check failed - every coin stays on ${exchange.label}`);
     exchange = new RoutedExchange(wallet, exchange);
+    // "EYELINE watches it": a crossed stop is sold within a minute while the server runs.
+    setInterval(() => void wallet.watchStops().catch((e: unknown) => log(`coinbase wallet: stop watch: ${(e as Error).message}`)), 60_000).unref();
   };
 
   const ready = (async () => {
