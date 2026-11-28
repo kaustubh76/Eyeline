@@ -74,6 +74,11 @@ export interface CueEngineOptions {
   defaultNotional?: number;
   /** Label for the execution venue on decision cards, e.g. "testnet". */
   venueLabel?: string;
+  /**
+   * When a symbol trades on a venue of its own (e.g. ETH from a testnet wallet
+   * while the rest is on paper): that venue's label and sizes, for its cards.
+   */
+  tradeTerms?: (symbol: string) => { venueLabel?: string; notionals?: number[]; defaultNotional?: number } | undefined;
   /** A decision must have been on the lens this long before a tap executes it. */
   minDwellMs?: number;
   /** The other person's first name, for "RAHUL: TRIM 50% SOL" (default "THEM"). */
@@ -114,7 +119,7 @@ export class CueEngine {
   private mutedUntil = -Infinity;
   private cooldown = new Map<string, number>();
   private listeners = new Set<CardListener>();
-  private readonly o: Required<Omit<CueEngineOptions, 'providers' | 'now' | 'notionals' | 'defaultNotional' | 'venueLabel' | 'otherName'>>;
+  private readonly o: Required<Omit<CueEngineOptions, 'providers' | 'now' | 'notionals' | 'defaultNotional' | 'venueLabel' | 'tradeTerms' | 'otherName'>>;
 
   constructor(private readonly opts: CueEngineOptions) {
     this.o = {
@@ -198,11 +203,12 @@ export class CueEngine {
         });
         // Their calls are worth knowing, never worth a button.
         if (who.gate !== 'self') return d.speaker === 'other' ? theirTradeCard(d, pos ?? null, now, this.opts.otherName) : null;
+        const terms = this.opts.tradeTerms?.(d.symbol);
         return callCard(d, quote ?? null, pos ?? null, now, {
           canExecute: this.o.canExecute,
-          notionals: this.opts.notionals,
-          defaultNotional: this.opts.defaultNotional,
-          venueLabel: this.opts.venueLabel,
+          notionals: terms?.notionals ?? this.opts.notionals,
+          defaultNotional: terms?.defaultNotional ?? this.opts.defaultNotional,
+          venueLabel: terms?.venueLabel ?? this.opts.venueLabel,
           byVoice: who.byVoice,
         });
       }

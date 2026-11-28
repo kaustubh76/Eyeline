@@ -5,6 +5,8 @@ export interface StopResult {
   placed: boolean;
   id?: string | number;
   error?: string;
+  /** Shown next to "stop X set", e.g. "EYELINE watches it" when the venue has no stop orders. */
+  note?: string;
 }
 
 export interface Fill {
@@ -16,6 +18,10 @@ export interface Fill {
   orderId?: string | number;
   clientOrderId?: string;
   venue: string;
+  /** Short label of the venue that filled it (a routed exchange has several). */
+  label?: string;
+  /** The onchain transaction behind the fill, when there is one. */
+  tx?: { hash: string; url: string };
   error?: string;
   /** Protective stop that came with an open: placed or not, never silent. */
   stop?: StopResult;
@@ -35,6 +41,15 @@ export interface SelfCheck {
   todo?: string;
 }
 
+export interface VenueTerms {
+  label: string;
+  venue: string;
+  /** A tighter cap than the global one, e.g. a testnet wallet's few dollars. */
+  maxNotionalUsd?: number;
+  /** How the order goes out, for the SENDING card (default "market" / "reduce-only"). */
+  how?: string;
+}
+
 /** Everything EYELINE needs from a venue: the book, and safe actions on it. */
 export interface Exchange extends PositionProvider {
   /** Long name for recaps, e.g. "Binance Futures testnet". */
@@ -46,6 +61,8 @@ export interface Exchange extends PositionProvider {
   /** True when fills are simulated against a live order book: nothing reaches an exchange. */
   readonly paper?: boolean;
   selfCheck(): Promise<SelfCheck>;
+  /** Where a symbol trades, when that depends on the symbol (a routed exchange): its lens label and size cap. */
+  termsFor?(symbol: string): VenueTerms;
   /** Reduce-only market order closing `fraction` of the position. */
   reduce(symbol: string, fraction: number, o?: OrderOptions): Promise<Fill>;
   /** Open a small position (capped notional) with an optional protective stop. */

@@ -103,6 +103,18 @@ export function loadConfig() {
       paperUsd: num('HL_PAPER_USD', 1000),
     },
 
+    /**
+     * Your Coinbase trading wallet (npm run trader:setup): ETH taps become real
+     * Uniswap swaps on Base Sepolia (testnet), from a CDP server account of its
+     * own that a Coinbase policy limits to swaps. Every other coin stays on the
+     * venue picked above. Off unless COINBASE_TRADING=1.
+     */
+    coinbaseTrading: {
+      enabled: flag('COINBASE_TRADING'),
+      /** Most one swap may spend (test USDC: the faucets give about 10 a day). */
+      maxUsd: num('COINBASE_MAX_USD', 5),
+    },
+
     /** Bybit AI sub-account on the testnet (npm run bybit:login). Used before Binance when set. */
     bybit: {
       key: env('BYBIT_TESTNET_API_KEY'),

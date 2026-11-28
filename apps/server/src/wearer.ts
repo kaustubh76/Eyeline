@@ -28,7 +28,7 @@ import {
 } from '@eyeline/conversation-kit';
 import { bookCard, buildBrief, resolveCounterpart } from './brief.js';
 import { deliverRecap } from './delivery.js';
-import type { Exchange, Fill } from './exchange/types.js';
+import type { Exchange, Fill, VenueTerms } from './exchange/types.js';
 import type { FactChecker } from './facts.js';
 import { withTimeout } from './http.js';
 import type { Meeting } from './integrations/agenda.js';
@@ -79,6 +79,14 @@ interface Dictation {
 const VIEWS: ViewName[] = ['book', 'desk', 'inbox', 'brief'];
 const UNDO_MS = 1200;
 const first = (n: string) => n.split(/[\s@]/)[0] ?? n;
+
+/** A coin on a venue of its own (the Coinbase wallet's few test dollars): its label, and sizes up to its cap. */
+function cardTerms(t: VenueTerms): { venueLabel: string; notionals?: number[]; defaultNotional?: number } {
+  if (t.maxNotionalUsd === undefined) return { venueLabel: t.label };
+  const max = t.maxNotionalUsd;
+  const notionals = [...new Set([1, 2, 5, 10, 25, 50].filter((n) => n < max).concat(max))];
+  return { venueLabel: t.label, notionals, defaultNotional: max };
+}
 
 /** Fill a few lens lines with a message, word by word, by rendered width. */
 export function wrapLines(text: string, maxLines: number, maxPx: number = LENS.maxPx): string[] {
@@ -295,7 +303,7 @@ export class Wearer {
       const m = Math.floor((Date.now() - this.sess.startedAt.getTime()) / 60_000);
       return `● LIVE ${m}m${this.engine.muted ? ' | muted' : ''}${held ? ` | TG +${held}` : ''}${this.sess.demo ? ' | demo' : ''}`;
     }
-    return `EYELINE | ready${this.exchange.demo ? ' | demo book' : this.exchange.paper ? ` | ${this.exchange.label}` : ''}`;
+    return `EYELINE | ready${this.exchange.demo ? ' | demo book' : this.exchange.paper || this.exchange.termsFor ? ` | ${this.exchange.label}` : ''}`;
   }
 
   refreshStatus(force = false): void {
@@ -351,6 +359,7 @@ export class Wearer {
         notionals: [50, 100, 250, 500].filter((n) => n <= cfg.maxNotionalUsd),
         defaultNotional: cfg.defaultNotionalUsd,
         venueLabel: exchange.label,
+        tradeTerms: exchange.termsFor ? (symbol) => cardTerms(exchange.termsFor!(symbol)) : undefined,
         onTranscript: (seg) => this.onTranscript(seg),
         onDictation: (seg) => this.applyDictation(this.dictation?.key, seg.text),
       });
@@ -718,7 +727,8 @@ export class Wearer {
     const cfg = this.s.config.binance;
     const sess = this.sess;
     const ex = this.exchange;
-    const notional = intent.type === 'open' ? Math.min(intent.notionalUsd ?? cfg.defaultNotionalUsd, cfg.maxNotionalUsd) : 0;
+    const terms = ex.termsFor?.(intent.symbol);
+    const notional = intent.type === 'open' ? Math.min(intent.notionalUsd ?? cfg.defaultNotionalUsd, cfg.maxNotionalUsd, terms?.maxNotionalUsd ?? Infinity) : 0;
     if (sess) {
       if (sess.actions >= cfg.maxActionsPerSession) return this.result('LIMIT REACHED', [`${cfg.maxActionsPerSession} actions per conversation`, 'nothing was sent']);
       if (sess.lastExecAt > 0 && this.engine.nowMs - sess.lastExecAt < cfg.cooldownMs) return this.result('TOO SOON', ['one action every few seconds', 'nothing was sent']);
@@ -729,7 +739,13 @@ export class Wearer {
         ? `${intent.fraction >= 0.999 ? 'CLOSE' : `TRIM ${Math.round(intent.fraction * 100)}%`} ${intent.symbol}`
         : `${intent.side.toUpperCase()} ${intent.symbol} $${notional}`;
     this.engine.push({
-      ...statusCard(`SENDING ${what}`, [intent.type === 'reduce' ? `reduce-only | ${ex.label}` : `market | ${ex.label}${intent.stop ? ` | stop ${fmtPrice(intent.stop)}` : ''}`, '2x now to cancel'], this.engine.nowMs, 97, 'attention'),
+      ...statusCard(
+        `SENDING ${what}`,
+        [`${terms?.how ?? (intent.type === 'reduce' ? 'reduce-only' : 'market')} | ${terms?.label ?? ex.label}${intent.type === 'open' && intent.stop ? ` | stop ${fmtPrice(intent.stop)}` : ''}`, '2x now to cancel'],
+        this.engine.nowMs,
+        97,
+        'attention',
+      ),
       kind: 'result',
     });
     const gate = await this.undoWindow(UNDO_MS);
@@ -746,13 +762,13 @@ export class Wearer {
         actor: 'lens',
         session: jsession,
         symbol: fill.symbol,
-        venue: ex.venue,
+        venue: terms?.venue ?? ex.venue,
         reason: fill.error,
-        data: { side: fill.side, qty: fill.qty, px: fill.avgPrice, orderId: fill.orderId, clientOrderId: o.clientOrderId, demo: ex.demo || undefined },
+        data: { side: fill.side, qty: fill.qty, px: fill.avgPrice, orderId: fill.orderId, clientOrderId: o.clientOrderId, demo: ex.demo || undefined, tx: fill.tx?.hash },
       },
       (m) => this.log(m),
     );
-    if (fill.stop && !fill.stop.placed) this.s.journal.record({ event: 'stop_failed', actor: 'system', session: jsession, symbol: fill.symbol, venue: ex.venue, reason: fill.stop.error, data: { requested: fill.stop.requested } }, (m) => this.log(m));
+    if (fill.stop && !fill.stop.placed) this.s.journal.record({ event: 'stop_failed', actor: 'system', session: jsession, symbol: fill.symbol, venue: terms?.venue ?? ex.venue, reason: fill.stop.error, data: { requested: fill.stop.requested } }, (m) => this.log(m));
     this.positionsCache = null;
     if (sess) {
       sess.fills.push(fill);
@@ -765,8 +781,8 @@ export class Wearer {
     this.log(`${what}: ${fill.ok ? `filled ${fill.qty} @ ${fill.avgPrice} (${fill.orderId})` : `failed: ${fill.error}`}${fill.stop ? ` | stop ${fill.stop.placed ? 'set' : `NOT SET (${fill.stop.error})`}` : ''}`);
     if (!fill.ok) return this.result(`NOT SENT: ${fill.symbol}`, [fill.error ?? 'order rejected', 'nothing was changed']);
     const left = sess ? cfg.maxActionsPerSession - sess.actions : undefined;
-    const lines = [`${ex.label}${fill.orderId ? ` | order ${fill.orderId}` : ''}`];
-    if (fill.stop) lines.push(fill.stop.placed ? `stop ${fmtPrice(fill.stop.requested)} set` : `STOP NOT SET: ${fill.stop.error ?? 'rejected'}`);
+    const lines = [`${fill.label ?? terms?.label ?? ex.label}${fill.tx ? ` | tx ${fill.tx.hash.slice(0, 6)}…${fill.tx.hash.slice(-4)}` : fill.orderId ? ` | order ${fill.orderId}` : ''}`];
+    if (fill.stop) lines.push(fill.stop.placed ? `stop ${fmtPrice(fill.stop.requested)} set${fill.stop.note ? ` | ${fill.stop.note}` : ''}` : `STOP NOT SET: ${fill.stop.error ?? 'rejected'}`);
     if (left !== undefined) lines.push(`${left} action${left === 1 ? '' : 's'} left`);
     this.result(`DONE: ${fill.side === 'SELL' ? 'SOLD' : 'BOUGHT'} ${fill.qty} ${fill.symbol}${fill.avgPrice ? ` @ ${fmtPrice(fill.avgPrice)}` : ''}`, lines);
   }

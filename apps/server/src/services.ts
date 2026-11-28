@@ -7,7 +7,9 @@ import { BinanceFutures, TESTNET_CANDIDATES } from './exchange/binance.js';
 import { BybitTestnet } from './exchange/bybit.js';
 import { DemoExchange } from './exchange/demo.js';
 import { addressOf, HyperliquidTestnet } from './exchange/hyperliquid.js';
+import { CoinbaseWalletSpot, type TraderCdp } from './exchange/coinbase-spot.js';
 import { HyperliquidPaper } from './exchange/hyperliquid-paper.js';
+import { RoutedExchange } from './exchange/routed.js';
 import type { Exchange } from './exchange/types.js';
 import { FactChecker, loadUnlocks } from './facts.js';
 import { AgendaChain, LocalAgenda, type AgendaSource } from './integrations/agenda.js';
@@ -31,7 +33,8 @@ import { VENUE_LABEL } from './desk/types.js';
 import { DeribitTestnet } from './exchange/deribit.js';
 import { Journal } from './journal.js';
 import { AnchorService } from './anchor-service.js';
-import { walletEnv } from './integrations/coinbase-wallet.js';
+import { publicRpc } from './integrations/base-sepolia.js';
+import { realCdp, walletEnv } from './integrations/coinbase-wallet.js';
 
 export interface Services {
   config: Config;
@@ -243,13 +246,42 @@ export async function buildServices(config: Config, rootDir: string, log: (m: st
     }
   };
 
+  /**
+   * COINBASE_TRADING=1: the coins the Coinbase trading wallet trades (ETH)
+   * become real Base Sepolia swaps; the rest stay on the venue picked above.
+   * Never in mock mode (every test and e2e server), and only when its
+   * self-check passes (wallet, swaps-only policy, pool reachable).
+   */
+  const tradingWallet = async () => {
+    if (config.forceMock || !config.coinbaseTrading.enabled) return;
+    const env = walletEnv({ ...process.env, JOURNAL_ANCHOR: 'journal' });
+    if (!env.keyId || !env.keySecret || !env.walletSecret) return log('exchange: COINBASE_TRADING=1 needs COINBASE_API_KEY_ID, COINBASE_API_SECRET and CDP_WALLET_SECRET');
+    const wallet = new CoinbaseWalletSpot({
+      cdp: (await realCdp(env)) as unknown as TraderCdp,
+      rpc: publicRpc(),
+      store,
+      markOf: async (symbol) => {
+        const q = await market.getQuote(symbol).catch(() => null);
+        return q && !q.synthetic ? q.price : undefined;
+      },
+      maxNotionalUsd: config.coinbaseTrading.maxUsd,
+      log,
+    });
+    const check = await wallet.selfCheck();
+    log(`exchange: ${wallet.venue} | ${check.lines.join(' | ')}${check.todo ? ` | TODO: ${check.todo}` : ''}`);
+    if (!check.ok) return log(`exchange: Coinbase wallet self-check failed - every coin stays on ${exchange.label}`);
+    exchange = new RoutedExchange(wallet, exchange);
+  };
+
   const ready = (async () => {
     const jobs: Promise<unknown>[] = [
       market.warm(),
       pickExchange()
         .catch((e) => log(`exchange: ${(e as Error).message}`))
         .then(() => deskLegs())
-        .catch((e) => log(`desk: ${(e as Error).message}`)),
+        .catch((e) => log(`desk: ${(e as Error).message}`))
+        .then(() => tradingWallet())
+        .catch((e) => log(`exchange: Coinbase wallet: ${(e as Error).message}`)),
     ];
     if (tgUser) jobs.push(tgUser.start().catch((e) => log(`telegram account: ${(e as Error).message}`)));
     if (whisper) jobs.push(whisper);

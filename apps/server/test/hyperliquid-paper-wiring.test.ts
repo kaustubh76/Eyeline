@@ -11,7 +11,7 @@ import { buildServices } from '../src/services.js';
 const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
 const KEY = '0x' + '22'.repeat(32);
 
-function config(o: { forceMock: boolean; apiWalletKey?: string }): Config {
+function config(o: { forceMock: boolean; apiWalletKey?: string; coinbaseTrading?: boolean }): Config {
   const base = loadConfig();
   return {
     ...base,
@@ -27,6 +27,7 @@ function config(o: { forceMock: boolean; apiWalletKey?: string }): Config {
     bybit: { ...base.bybit, key: undefined, secret: undefined },
     deribit: { clientId: undefined, clientSecret: undefined },
     hyperliquid: { agentKey: undefined, account: undefined, apiWalletKey: o.apiWalletKey, mainnetAccount: undefined, paperUsd: 1000 },
+    coinbaseTrading: { enabled: Boolean(o.coinbaseTrading), maxUsd: 5 },
   };
 }
 
@@ -70,6 +71,20 @@ describe('the server with a Hyperliquid mainnet key', () => {
     expect(api.calls.length).toBeGreaterThan(0);
     expect(api.calls.every((u) => u === 'https://api.hyperliquid.xyz/info')).toBe(true);
   }, 30_000); // builds the whole server: give a loaded machine room
+
+  it('never builds the Coinbase trading wallet in mock mode, even with COINBASE_TRADING=1 and the CDP keys', async () => {
+    const api = hlApi();
+    vi.stubGlobal('fetch', api.fetchImpl);
+    const keys = { COINBASE_API_KEY_ID: '00000000-0000-4000-8000-000000000000', COINBASE_API_SECRET: 'x', CDP_WALLET_SECRET: 'y' };
+    for (const [k, v] of Object.entries(keys)) vi.stubEnv(k, v);
+    const s = await buildServices(config({ forceMock: true, apiWalletKey: KEY, coinbaseTrading: true }), root, () => {});
+    await s.ready;
+    s.nudges.stop();
+    expect(s.exchange).toBeInstanceOf(DemoExchange);
+    expect(s.exchange.termsFor).toBeUndefined();
+    expect(api.calls).toEqual([]);
+    vi.unstubAllEnvs();
+  }, 30_000);
 
   it('makes no Hyperliquid call at all in mock mode (every test and e2e server), key or not', async () => {
     const api = hlApi();

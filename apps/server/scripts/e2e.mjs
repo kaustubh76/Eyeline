@@ -86,6 +86,7 @@ try {
         TELEGRAM_SESSION: '',
         // the demo book only (EYELINE_MOCK above): no venue key reaches the test server
         HYPERLIQUID_API_WALLET_PRIVATE_KEY: '',
+        COINBASE_TRADING: '',
         HYPERLIQUID_MAINNET_ACCOUNT: '',
       },
       stdio: ['ignore', 'pipe', 'pipe'],

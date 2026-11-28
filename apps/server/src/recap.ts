@@ -96,7 +96,8 @@ function fillLine(f: Fill): string {
   const verb = f.side === 'SELL' ? 'Sold' : 'Bought';
   const px = f.avgPrice ? ` @ ${fmtPrice(f.avgPrice)}` : '';
   const stop = f.stop ? (f.stop.placed ? `, stop ${fmtPrice(f.stop.requested)} set` : `, STOP NOT SET (${f.stop.error ?? 'rejected'})`) : '';
-  return `${verb} ${f.qty} ${f.symbol}${px} on ${f.venue}${f.orderId ? ` (order ${f.orderId})` : ''}${stop}`;
+  const ref = f.tx ? ` (tx ${f.tx.url})` : f.orderId ? ` (order ${f.orderId})` : '';
+  return `${verb} ${f.qty} ${f.symbol}${px} on ${f.venue}${ref}${stop}`;
 }
 
 export function buildRecap(i: RecapInput): Recap {
@@ -141,7 +142,12 @@ export function buildRecap(i: RecapInput): Recap {
   const gist: string[] = [];
   if (symbols.length) gist.push(`Talked about ${symbols.join(', ')} (${mins(i.durationMs)} min).`);
   const done = i.fills.filter((f) => f.ok);
-  if (done.length) gist.push(`You ${done.map((f) => `${f.side === 'SELL' ? 'sold' : 'bought'} ${f.qty} ${f.symbol}`).join(' and ')} on ${i.venue}.`);
+  // Routed fills (one exchange, several venues) carry their venue's label: name each one's venue.
+  const routed = done.some((f) => f.label);
+  const venues = new Set(done.map((f) => f.venue));
+  const verbs = (onEach: boolean) => done.map((f) => `${f.side === 'SELL' ? 'sold' : 'bought'} ${f.qty} ${f.symbol}${onEach ? ` on ${f.label ?? f.venue}` : ''}`).join(' and ');
+  if (done.length && routed && venues.size > 1) gist.push(`You ${verbs(true)}.`);
+  else if (done.length) gist.push(`You ${verbs(false)} on ${routed ? done[0]!.venue : i.venue}.`);
   const nos = ledger.claims.filter((c) => c.item.check.verdict === 'contradicted');
   if (nos.length) gist.push(`${nos.length} claim${nos.length > 1 ? 's' : ''} contradicted by live data: ${nos.map((c) => `${c.item.symbol ?? ''} ${c.item.topic}`.trim()).join(', ')}.`);
   if (questions.length) gist.push(`${who ? firstName(who) : 'They'} asked about your ${[...new Set(ledger.questions.map((q) => q.item.symbol ?? 'book'))].join(', ')}.`);

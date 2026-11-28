@@ -10,6 +10,7 @@ import { fileURLToPath } from 'node:url';
 import { fmtPrice } from '@eyeline/conversation-kit';
 import { loadConfig } from './config.js';
 import { HyperliquidPaper } from './exchange/hyperliquid-paper.js';
+import { RoutedExchange } from './exchange/routed.js';
 import { buildServices } from './services.js';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
@@ -28,12 +29,14 @@ if (s.exchange.demo) {
   process.exit(1);
 }
 const ex = s.exchange;
+// With the Coinbase trading wallet on, the paper book sits behind the router.
+const paper = ex instanceof RoutedExchange ? ex.rest : ex;
 if (reset) {
-  if (!(ex instanceof HyperliquidPaper)) {
-    console.log(`\n"reset" only starts a fresh HL paper book; ${ex.venue} is a real testnet account, so nothing was changed.`);
+  if (!(paper instanceof HyperliquidPaper)) {
+    console.log(`\n"reset" only starts a fresh HL paper book; ${paper.venue} is a real testnet account, so nothing was changed.`);
     process.exit(1);
   }
-  const fresh = await ex.reset();
+  const fresh = await paper.reset();
   console.log(`\nFresh paper book: USDC ${fresh.cash.toFixed(2)}, no positions.`);
 }
 const existing = await ex.getPosition(symbol);
