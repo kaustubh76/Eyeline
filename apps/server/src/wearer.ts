@@ -41,6 +41,7 @@ import type { StoredVoiceprint } from './voice-store.js';
 import type { DeskEvent } from './desk/desk.js';
 import { DeskLens } from './desk/lens.js';
 import { JOURNAL_VIEW_KEY, journalCard, notPinnedCard, pinnedCard, pinningCard } from './journal-cards.js';
+import { nothingNewDetail } from './anchor-service.js';
 
 export interface StartOptions {
   scripted?: ScriptedStt;
@@ -205,6 +206,8 @@ export class Wearer {
   private async pinJournal(): Promise<void> {
     const st = this.s.anchors.status();
     if (st.mode === 'off') return this.engine.push(notPinnedCard({ ok: false, code: 'off', detail: st.reason ?? 'pinning is off' }, this.engine.nowMs));
+    // Nothing waiting (no day's tail, no request in flight): say so at once, without a PINNING card first.
+    if (!st.next.length && !st.inflight) return this.engine.push(notPinnedCard({ ok: false, code: 'nothing_new', detail: nothingNewDetail(st) }, this.engine.nowMs));
     const pinning = pinningCard(st, this.engine.nowMs);
     this.engine.push(pinning);
     const r = await this.s.anchors.pinNow();

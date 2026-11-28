@@ -10,15 +10,18 @@
  *                                        that was sent but never recorded
  *   npm run journal:proof [-- --dir D] [--rpc URL] [--address 0x…] [--bundle OUT] [--demo]
  *                                        check every anchor against the chain and the journal
- *                                        (no keys); --bundle writes a copy anyone can check
+ *                                        (no keys). A directory other than the live journal is a
+ *                                        copy: complete up to its newest anchor. With no journal
+ *                                        on this machine (a fresh clone) it checks docs/proof.
+ *                                        --bundle writes a copy, checked, that anyone can verify
  */
-import { copyFileSync, existsSync, mkdirSync, readdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { adoptAnchor, ANCHORS_FILE, readAnchors, verifyAnchors, type ProofReport } from './anchor.js';
-import { AnchorService } from './anchor-service.js';
+import { AnchorService, samePath } from './anchor-service.js';
 import { loadConfig } from './config.js';
-import { addressUrl, fmtEth, publicRpc } from './integrations/base-sepolia.js';
+import { addressUrl, fmtEth, publicRpc, type Rpc } from './integrations/base-sepolia.js';
 import { CoinbaseWallet, explainCdpError, isNotFound, realCdp, walletEnv } from './integrations/coinbase-wallet.js';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
@@ -124,16 +127,21 @@ async function anchor() {
     await svc.stop();
     return;
   }
-  log(`watching ${relative(root, dir) || dir}: every ${env.anchorEveryMin} min when it changed, and when a lens asks (pid ${process.pid})`);
+  log(`watching ${relative(root, dir) || dir}: every ${st.everyMin} min when it changed, and when a lens asks (pid ${process.pid})`);
 }
 
-function printProof(dir: string, r: ProofReport, demo: boolean) {
+/** A path as the person typed it: relative to where npm was run. */
+const shown = (p: string) => relative(process.env.INIT_CWD ?? root, p) || p;
+
+function printProof(dir: string, r: ProofReport, demo: boolean, copy: boolean) {
   const at = (iso: string) => `${iso.slice(0, 16).replace('T', ' ')} UTC`;
-  console.log(`EYELINE journal proof${demo ? ' (demo wallet)' : ''}: ${relative(process.env.INIT_CWD ?? root, dir) || dir}`);
+  console.log(`EYELINE journal proof${demo ? ' (demo wallet)' : copy ? ' (a copy of the journal)' : ''}: ${shown(dir)}`);
   if (r.address) console.log(`${demo ? 'demo wallet' : 'wallet'} ${r.address} on Base Sepolia (testnet): ${addressUrl(r.address)}`);
   if (r.anchors.length) {
-    if (demo) console.log(`\n${r.anchors.length} demo anchor${r.anchors.length === 1 ? '' : 's'} on chain:`);
-    else console.log(r.anchors.length === 1 ? '\n1 anchor on chain, the only transaction this wallet has sent:' : `\n${r.anchors.length} anchors on chain, every transaction this wallet has sent:`);
+    const n = r.anchors.length;
+    if (demo) console.log(`\n${n} demo anchor${n === 1 ? '' : 's'} on chain:`);
+    else if (copy) console.log(n === 1 ? "\n1 anchor on chain, the wallet's first transaction:" : `\n${n} anchors on chain, every transaction the wallet sent up to the newest of them:`);
+    else console.log(n === 1 ? '\n1 anchor on chain, the only transaction this wallet has sent:' : `\n${n} anchors on chain, every transaction this wallet has sent:`);
     for (const a of r.anchors) console.log(`  block ${a.block}  ${at(a.time)}  ${a.heads.map((h) => `${h.day} #${h.seq}`).join(', ')}  ${a.url}`);
   }
   if (r.days.length) console.log('\ndays:');
@@ -148,25 +156,38 @@ function printProof(dir: string, r: ProofReport, demo: boolean) {
 
 const fmtWait = (min: number) => (min < 120 ? `${min} min` : `${(min / 60).toFixed(1)} h`);
 
-function writeBundle(from: string, out: string, r: ProofReport) {
+/** Complete lines only: a line being written right now is left out of the copy. */
+function copyComplete(src: string, dst: string): void {
+  const raw = readFileSync(src, 'utf8');
+  writeFileSync(dst, raw.slice(0, raw.lastIndexOf('\n') + 1));
+}
+
+/** Copy the journal and its anchors to `out`, check the copy itself (as a copy), and describe it in a README. True when it checks out. */
+async function writeBundle(from: string, out: string, rpc: Rpc, address?: string): Promise<boolean> {
   mkdirSync(out, { recursive: true });
-  const files = readdirSync(from).filter((f) => /^\d{4}-\d{2}-\d{2}\.jsonl$/.test(f) || f === ANCHORS_FILE);
-  for (const f of files) copyFileSync(join(from, f), join(out, f));
+  const files = readdirSync(from)
+    .filter((f) => /^\d{4}-\d{2}-\d{2}\.jsonl$/.test(f) || f === ANCHORS_FILE)
+    .sort();
+  for (const f of files) copyComplete(join(from, f), join(out, f));
+  // What goes out is exactly what is checked: the copy, read back from disk, against the chain.
+  const r = await verifyAnchors({ dir: out, rpc, address, copy: true });
+  const takenAt = new Date().toISOString().slice(0, 16).replace('T', ' ');
   const lines = [
     '# EYELINE decision journal: proof bundle',
     '',
-    `A copy of EYELINE Desk's decision journal (\`${files.filter((f) => f !== ANCHORS_FILE).join('`, `')}\`) and its anchors (\`${ANCHORS_FILE}\`), taken ${new Date().toISOString().slice(0, 16).replace('T', ' ')} UTC.`,
+    `A copy of EYELINE Desk's decision journal (\`${files.filter((f) => f !== ANCHORS_FILE).join('`, `')}\`) and its anchors (\`${ANCHORS_FILE}\`), taken ${takenAt} UTC.`,
     '',
     `Each anchor is a 0 ETH transaction from EYELINE's Coinbase wallet to itself on **Base Sepolia, a testnet**, whose input is the journal's head hashes in plain text (BaseScan: "View Input As > UTF-8"). Wallet: [\`${r.address}\`](${r.address ? addressUrl(r.address) : ''}).`,
     '',
     '## Check it (no keys, no account)',
     '',
     '```bash',
-    `npm run journal:proof -- --dir ${relative(process.env.INIT_CWD ?? root, out) || out}`,
+    `npm run journal:proof -- --dir ${shown(out)}`,
+    '# on a fresh clone (no .data/journal), plain `npm run journal:proof` checks this copy too',
     '# optional: --rpc <your own Base Sepolia node>',
     '```',
     '',
-    'It recomputes every day\'s SHA-256 chain, reads each anchor from the chain, and requires every transaction the wallet has ever sent to be a listed anchor. A rewritten day fails even when its new chain is internally consistent.',
+    "It recomputes every day's SHA-256 chain, reads each anchor from the chain, and requires every transaction the wallet sent up to this copy's newest anchor to be one of the listed anchors, so none can be left out of it. The wallet keeps pinning after a copy is taken: those later transactions are counted in a note, not checked here. A rewritten day fails even when its new chain is internally consistent.",
     '',
     '## What it proves, and what it does not',
     '',
@@ -177,6 +198,7 @@ function writeBundle(from: string, out: string, r: ProofReport) {
     '',
     '## At the time of this copy',
     '',
+    `- ${r.anchors.length} anchor${r.anchors.length === 1 ? '' : 's'}: every transaction the wallet had sent when this copy was taken.`,
     ...r.days.map((d) => `- ${d.day}: ${d.entries} entries, ${d.anchored ? `1-${d.anchored} pinned (longest wait for an anchor: ${fmtWait(d.maxWaitMin!)})` : 'not anchored'}${d.tail ? `, ${d.tail} newer not pinned yet` : ''}`),
     ...r.anchors.slice(-5).map((a) => `- anchor: [block ${a.block}](${a.url}), ${a.time.slice(0, 16).replace('T', ' ')} UTC`),
     '',
@@ -184,21 +206,39 @@ function writeBundle(from: string, out: string, r: ProofReport) {
     '',
   ];
   writeFileSync(join(out, 'README.md'), lines.join('\n'));
-  console.log(`\nbundle: ${files.length} files and README.md in ${relative(process.env.INIT_CWD ?? root, out) || out}`);
+  console.log(`\nbundle: ${files.length} files and README.md in ${shown(out)}; the copy, checked as a copy: ${r.ok ? 'OK' : 'BROKEN'}`);
+  for (const p of r.problems) console.log(`  ${p}`);
+  return r.ok;
 }
+
+/** What a fresh clone has: the copy published in the repo (`.data/` is never committed). */
+const publishedCopy = join(root, 'docs', 'proof');
 
 async function proof() {
   const demo = has('demo');
-  const dir = opt('dir') ? userPath(opt('dir')!) : journalDir();
+  let dir = opt('dir') ? userPath(opt('dir')!) : journalDir();
+  if (!opt('dir') && !existsSync(dir) && existsSync(join(publishedCopy, ANCHORS_FILE))) {
+    console.log(`No journal on this machine (${shown(dir)}): checking the copy published in the repo, ${shown(publishedCopy)}.\n`);
+    dir = publishedCopy;
+  }
   if (!existsSync(dir)) fail(`no journal at ${dir}`);
   const out = opt('bundle');
+  // Anything but the live journal is a copy: the wallet has kept pinning since it was taken.
+  const copy = !demo && !samePath(dir, journalDir());
   if (demo && out) fail('--bundle is for the real journal only');
+  if (copy && out) fail(`--bundle copies the live journal (${shown(journalDir())}); ${shown(dir)} is already a copy`);
   const rpcUrl = opt('rpc');
+  const rpc = publicRpc(rpcUrl ? { urls: [rpcUrl] } : {});
   // A demo journal is never pinned from the real wallet.
   const refuse = demo ? readAnchors(realJournalDir()).slice(0, 1).map((r) => r.from) : undefined;
-  const report = await verifyAnchors({ dir, rpc: publicRpc(rpcUrl ? { urls: [rpcUrl] } : {}), address: opt('address'), demo, refuse }).catch((e: unknown) => fail(`proof failed to run: ${(e as Error).message}`));
-  printProof(dir, report, demo);
-  if (out) writeBundle(dir, userPath(out), report);
+  const n = readAnchors(dir).length;
+  if (n) console.log(`Reading ${n} anchor${n === 1 ? '' : 's'} from Base Sepolia...\n`);
+  const report = await verifyAnchors({ dir, rpc, address: opt('address'), demo, refuse, copy }).catch((e: unknown) => fail(`proof failed to run: ${(e as Error).message}`));
+  printProof(dir, report, demo, copy);
+  if (out) {
+    if (!report.ok) fail('\nNo bundle written: the journal does not check out (above).');
+    if (!(await writeBundle(dir, userPath(out), rpc, opt('address')))) process.exit(1);
+  }
   process.exit(report.ok ? 0 : 1);
 }
 

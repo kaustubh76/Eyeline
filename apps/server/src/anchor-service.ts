@@ -28,6 +28,7 @@ import {
   DEMO_MAGIC,
   MAGIC,
   MONTHLY_BUDGET,
+  paceMin,
   pendingHeads,
   pinRequested,
   readAnchorLock,
@@ -81,11 +82,16 @@ export interface AnchorStatus {
   /** owner: this process pins; follower: `heldBy` does. */
   role: 'owner' | 'follower' | 'none';
   heldBy?: number;
+  /** Minutes between scheduled pins: JOURNAL_ANCHOR_MIN, stretched when needed so the month's budget lasts the month. */
   everyMin: number;
   today: { day: string; entries: number; chainOk: boolean; head?: string; pinned: number };
   last?: { tx: string; url: string; at: string; heads: Head[]; block?: number; time?: string };
-  /** Today's entries newer than its last pin. */
+  /** Entries newer than their day's last pin, every day together (after midnight, yesterday's tail counts). */
   pending: number;
+  /** What a pin now would carry: the newest head of each day with new entries. */
+  next: Head[];
+  /** A request handed to Coinbase and not recorded yet (it is resent exactly, before anything new). */
+  inflight?: Head[];
   alarms: Alarm[];
   budget: { used: number; cap: number };
   demo?: { usedThisRun: number; capRun: number; usedThisMonth: number; capMonth: number };
@@ -98,8 +104,26 @@ const FRESH_BEAT_MS = 30_000;
 const MIN_GAP_MS = 60_000;
 const NOT_MINED_ALARM_MS = 10 * 60_000;
 const DEMO_CAPS = { run: 3, month: 50 };
-/** Gas: one faucet claim (0.0001 ETH) at most hourly, below 5 anchors' worth. */
-const MIN_RESERVE_WEI = 2_000_000_000_000n;
+/**
+ * Gas: one faucet claim (0.0001 ETH) at most hourly while the balance is under
+ * 0.00005 ETH, or under 20 anchors at the last fee if that is more. Fees on
+ * Base Sepolia moved 15x in a day (1.5e-7 to 2.3e-6 ETH an anchor).
+ */
+const GAS_FLOOR_WEI = 50_000_000_000_000n;
+const GAS_FLOOR_ANCHORS = 20n;
+/**
+ * A request in flight that failed is resent at the next poll, then after 30 s,
+ * 1, 2, 4, 8 and at most every 15 min: never every 5 s for as long as Coinbase
+ * refuses it (each send is a billed operation, and the faucet needs its turn).
+ */
+export function resendDelayMs(failures: number): number {
+  return failures <= 1 ? 0 : Math.min(15 * 60_000, 30_000 * 2 ** (failures - 2));
+}
+
+/** "Nothing new to pin", in words for the lens. */
+export function nothingNewDetail(s: AnchorStatus): string {
+  return s.today.entries ? `${s.today.day} entries 1-${s.today.pinned} are already pinned` : 'no entries today';
+}
 
 /* ------------------------------ the demo ledger ------------------------------ */
 
@@ -128,7 +152,8 @@ function bumpDemoLedger(root: string, now: number): void {
 
 const short = (a: string) => `${a.slice(0, 6)}…${a.slice(-4)}`;
 
-function samePath(a: string, b: string): boolean {
+/** The same directory, through symlinks and relative parts. */
+export function samePath(a: string, b: string): boolean {
   const real = (p: string) => {
     try {
       return realpathSync(p);
@@ -194,11 +219,17 @@ export class AnchorService {
   private lastGasCheckAt = 0;
   private lastClaimAt = 0;
   private gasBusy = false;
+  /** A send failed for gas: claim at the next chance even above the floor. */
+  private needGas = false;
   private demoUsed = 0;
   private outOfStep?: string;
   /** Resends of the request in flight that failed in a row; at 3 with its nonce used on chain, pinning stops. */
   private resendFailures = 0;
+  /** Failed sends in a row that left a request in flight, and when it is resent next (see resendDelayMs). */
+  private sendFailures = 0;
+  private retryAt = 0;
   private stuck = false;
+  private stopped = false;
   private polls = 0;
   private readonly chain = new Map<string, { block: number; time: string }>();
   private readonly rpc: Rpc;
@@ -238,6 +269,7 @@ export class AnchorService {
   }
 
   async stop(): Promise<void> {
+    this.stopped = true;
     if (this.timer) clearInterval(this.timer);
     this.timer = null;
     // A send in flight is finished and recorded first; the receipt wait is not needed for that.
@@ -304,13 +336,20 @@ export class AnchorService {
     return this.role === 'owner';
   }
 
+  /** Minutes between scheduled pins: the owner's JOURNAL_ANCHOR_MIN (from its lock, for a follower), paced to last the month's budget. */
+  private cadenceMin(records: AnchorRecord[], now: number): number {
+    const every = this.role === 'follower' ? (readAnchorLock(this.o.dir)?.everyMin ?? this.o.env.anchorEveryMin) : this.o.env.anchorEveryMin;
+    return paceMin(records, now, every);
+  }
+
   private ownOrFollow(): void {
     const t = takeAnchorLock(this.o.dir, this.pid, { everyMin: this.o.env.anchorEveryMin, now: this.now });
     if (t.ok) {
       if (this.role !== 'owner') {
-        const last = readAnchors(this.o.dir).at(-1);
+        const records = readAnchors(this.o.dir);
+        const last = records.at(-1);
         // The next scheduled pin is due one interval after the last one: never at start (tsx watch restarts often).
-        this.dueAt = this.mode === 'journal' ? (last ? Date.parse(last.at) : this.now()) + this.o.env.anchorEveryMin * 60_000 : Infinity;
+        this.dueAt = this.mode === 'journal' ? (last ? Date.parse(last.at) : this.now()) + this.cadenceMin(records, this.now()) * 60_000 : Infinity;
       }
       this.role = 'owner';
       this.heldBy = undefined;
@@ -369,14 +408,17 @@ export class AnchorService {
       this.stuck = false;
       this.outOfStep = undefined;
       this.resendFailures = 0;
+      this.sendFailures = 0;
+      this.retryAt = 0;
     }
-    if (inflight) {
+    // A request in flight goes first, exactly as it was; after failures, with backoff (a schedule or a tap still resends it).
+    if (inflight && now >= this.retryAt) {
       await this.pin();
       return;
     }
     if (this.mode === 'journal' && now >= this.dueAt) {
-      this.dueAt = now + this.o.env.anchorEveryMin * 60_000;
       const r = await this.pin();
+      this.dueAt = now + this.cadenceMin(readAnchors(this.o.dir), now) * 60_000;
       if (r.code === 'nothing_new') this.log(r.detail);
       return;
     }
@@ -392,10 +434,13 @@ export class AnchorService {
   async pinNow(): Promise<PinResult> {
     await (this.started ?? this.start());
     if (this.mode === 'off') return { ok: false, code: 'off', detail: this.reason };
+    if (this.stopped) return { ok: false, code: 'off', detail: 'the server is shutting down' };
+    // An owner that died hands over at once, not at the next 30 s check.
+    if (this.role !== 'owner') this.ownOrFollow();
     if (this.role !== 'owner') return this.follow();
     if (this.busy) return this.busy;
     const st = this.status();
-    if (!st.pending && !readInflight(this.o.dir)) return { ok: false, code: 'nothing_new', detail: st.today.entries ? `${st.today.day} entries 1-${st.today.pinned} are already pinned` : 'no entries today' };
+    if (!st.next.length && !st.inflight) return { ok: false, code: 'nothing_new', detail: nothingNewDetail(st) };
     const wait = MIN_GAP_MS - (this.now() - this.lastAskedAt);
     if (this.lastAskedAt && wait > 0) return { ok: false, code: 'too_soon', detail: `one pin a minute: try again in ${Math.ceil(wait / 1000)} s` };
     const asked = this.now();
@@ -436,6 +481,8 @@ export class AnchorService {
       }
       const sent = r.sent!;
       this.resendFailures = 0;
+      this.sendFailures = 0;
+      this.retryAt = 0;
       if (this.mode === 'demo') {
         this.demoUsed++;
         bumpDemoLedger(this.o.root, this.now());
@@ -459,7 +506,14 @@ export class AnchorService {
       return { ok: true, code: 'pinned', detail: `block ${block}`, record: sent, block, time, feeWei: this.lastFee };
     } catch (e) {
       const detail = explainCdpError(e);
-      this.log(`anchor failed: ${detail}`);
+      // The request stays in flight: resent at the next poll, then with backoff.
+      const left = readInflight(this.o.dir) !== null;
+      if (left) {
+        this.sendFailures++;
+        this.retryAt = this.now() + resendDelayMs(this.sendFailures);
+      }
+      const delay = this.retryAt - this.now();
+      this.log(`anchor failed: ${detail}${left && delay > 0 ? ` (resent in ${Math.round(delay / 1000)} s)` : ''}`);
       // A timed-out send is simply resent (same request, same key, same transaction). Only when
       // resending keeps failing while its nonce is used on chain did it go out unrecorded.
       if (resend && this.mode === 'journal' && resend.nonce !== undefined && this.address && ++this.resendFailures >= 3) {
@@ -471,26 +525,35 @@ export class AnchorService {
           return { ok: false, code: 'out_of_step', detail: this.outOfStep };
         }
       }
-      if (/insufficient funds|exceeds balance|not enough/i.test(detail)) return { ok: false, code: 'no_gas', detail: 'out of test ETH: the faucet tops it up hourly' };
+      if (/insufficient funds|exceeds balance|not enough/i.test(detail)) {
+        // A claim at the next quiet poll (still at most hourly), whatever the floor says: the chain just said no.
+        this.needGas = true;
+        this.lastGasCheckAt = 0;
+        return { ok: false, code: 'no_gas', detail: 'out of test ETH: the faucet tops it up hourly' };
+      }
       return { ok: false, code: 'error', detail };
     }
   }
 
-  /** Not the owner: ask it through .anchor.request, then wait for its record covering today's newest entry. */
+  /** Not the owner: ask it through .anchor.request, then wait for records covering every head waiting to be pinned. */
   private async follow(): Promise<PinResult> {
     const lock = readAnchorLock(this.o.dir);
-    const every = lock?.everyMin ?? this.o.env.anchorEveryMin;
-    const fresh = lock?.v === 2 && lock.beat !== undefined && this.now() - Date.parse(lock.beat) < FRESH_BEAT_MS;
-    if (!fresh) return { ok: false, code: 'no_answer', detail: `pid ${lock?.pid ?? '?'} pins this journal every ${every} min and takes no requests (an older version)` };
+    if (!lock) return { ok: false, code: 'no_answer', detail: 'nobody pins this journal right now: try again in a moment' };
+    if (lock.v !== 2) return { ok: false, code: 'no_answer', detail: `pid ${lock.pid} pins this journal every ${lock.everyMin ?? this.o.env.anchorEveryMin} min and takes no requests (an older version)` };
+    const ageMs = lock.beat ? this.now() - Date.parse(lock.beat) : Infinity;
+    if (!(ageMs < FRESH_BEAT_MS)) return { ok: false, code: 'no_answer', detail: `pid ${lock.pid} pins this journal but hasn't answered for ${Number.isFinite(ageMs) ? `${Math.round(ageMs / 1000)} s` : 'a while'} (busy or stopped)` };
     const st = this.status();
-    if (!st.pending) return { ok: false, code: 'nothing_new', detail: st.today.entries ? `${st.today.day} entries 1-${st.today.pinned} are already pinned` : 'no entries today' };
-    const want = { day: st.today.day, seq: st.today.entries };
+    if (!st.next.length && !st.inflight) return { ok: false, code: 'nothing_new', detail: nothingNewDetail(st) };
+    // The owner resends a request in flight before anything new; otherwise each day's newest entry.
+    const want = st.inflight ?? st.next;
     requestPin(this.o.dir, this.pid, this.now());
     const end = this.now() + (this.o.followMs ?? 45_000);
     while (this.now() < end) {
       await this.sleep(1000);
-      const rec = readAnchors(this.o.dir).find((r) => r.heads.some((h) => h.day === want.day && h.seq >= want.seq));
-      if (!rec) continue;
+      const recs = readAnchors(this.o.dir);
+      const covering = want.map((w) => recs.findIndex((r) => r.heads.some((h) => h.day === w.day && h.seq >= w.seq)));
+      if (covering.some((i) => i < 0)) continue;
+      const rec = recs[Math.max(...covering)]!;
       const rc = await waitForReceipt(this.rpc, rec.tx, { maxMs: this.o.receiptMs ?? 90_000, now: this.now, sleep: this.sleep });
       if (!rc) return { ok: false, code: 'sent', detail: 'sent by the watcher, not mined within 90 s', record: rec };
       if (Number(rc.status) !== 1) return { ok: false, code: 'error', detail: 'the transaction failed on chain', record: rec };
@@ -499,7 +562,7 @@ export class AnchorService {
       this.chain.set(rec.tx, { block, time });
       return { ok: true, code: 'pinned', detail: `block ${block}`, record: rec, block, time, feeWei: feeWei(rc) };
     }
-    return { ok: false, code: 'no_answer', detail: `the anchoring process (pid ${lock!.pid}) did not pin within ${Math.round((this.o.followMs ?? 45_000) / 1000)} s` };
+    return { ok: false, code: 'no_answer', detail: `the anchoring process (pid ${lock.pid}) did not pin within ${Math.round((this.o.followMs ?? 45_000) / 1000)} s` };
   }
 
   /** Gas outside any pin: the balance at most every 10 min, a faucet claim at most hourly. */
@@ -509,10 +572,13 @@ export class AnchorService {
     this.lastGasCheckAt = this.now();
     try {
       const bal = await balanceOf(this.rpc, this.address);
-      const reserve = this.lastFee ? 5n * this.lastFee : MIN_RESERVE_WEI;
-      if (bal >= reserve || this.now() - this.lastClaimAt < 3_600_000) return;
+      const byFee = this.lastFee ? GAS_FLOOR_ANCHORS * this.lastFee : 0n;
+      const floor = byFee > GAS_FLOOR_WEI ? byFee : GAS_FLOOR_WEI;
+      if ((bal >= floor && !this.needGas) || this.now() - this.lastClaimAt < 3_600_000) return;
       this.lastClaimAt = this.now();
-      await this.wallet.fund(this.rpc, { minWei: bal + 1n, maxClaims: 1, log: this.log });
+      this.log(`gas: ${fmtEth(bal)} ETH${bal < floor ? `, under ${fmtEth(floor)}` : ' and a send failed for gas'}: a faucet claim`);
+      this.needGas = false;
+      await this.wallet.fund(this.rpc, { minWei: bal + 1n, maxClaims: 1, log: this.log, sleep: this.sleep });
     } catch (e) {
       this.log(`faucet: ${explainCdpError(e)}`);
     } finally {
@@ -550,8 +616,9 @@ export class AnchorService {
     const pinned = Math.min(pinnedToday, entries);
     const last = records.at(-1);
     const facts = last ? this.chain.get(last.tx) : undefined;
-    const alarms = pendingHeads(snaps, records).alarms;
+    const { pending: next, alarms, newer } = pendingHeads(snaps, records);
     if (this.outOfStep) alarms.push({ day, reason: this.outOfStep });
+    const inflight = existsSync(dir) ? readInflight(dir) : null;
     const caps = this.o.demoCaps ?? DEMO_CAPS;
     return {
       mode: this.mode,
@@ -559,10 +626,12 @@ export class AnchorService {
       address: this.address,
       role: this.role,
       heldBy: this.heldBy,
-      everyMin: this.o.env.anchorEveryMin,
+      everyMin: this.cadenceMin(records, now),
       today: { day, entries, chainOk: !today?.broken, head: today?.head, pinned },
       last: last ? { tx: last.tx, url: txUrl(last.tx), at: last.at, heads: last.heads, ...(facts ?? {}) } : undefined,
-      pending: entries - pinned,
+      pending: newer,
+      next,
+      ...(inflight ? { inflight: inflight.heads } : {}),
       alarms,
       budget: { used: anchorsThisMonth(records, now), cap: MONTHLY_BUDGET },
       ...(this.mode === 'demo' ? { demo: { usedThisRun: this.demoUsed, capRun: caps.run, usedThisMonth: readDemoLedger(this.o.root, now).count, capMonth: caps.month } } : {}),

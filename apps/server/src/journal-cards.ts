@@ -8,6 +8,7 @@
  * same card updated in place, which would make the next tap a stale tap).
  */
 import { fit, G2_METRICS, LENS, lensSafe, statusCard, type Card } from '@eyeline/conversation-kit';
+import type { Head } from './anchor.js';
 import type { AnchorStatus, PinCode, PinResult } from './anchor-service.js';
 import { fmtEth } from './integrations/base-sepolia.js';
 
@@ -84,13 +85,17 @@ export function journalCard(s: AnchorStatus, nowMs: number): Card {
   return card(title, [last, `${s.pending ? `${s.pending} newer not pinned` : 'all pinned'} | ${cadence}`, wallet], nowMs, [PIN, CLOSE]);
 }
 
-/** Shown while the Coinbase wallet sends and Base mines (about 10 s). */
+/** Several days in one pin (just after midnight: yesterday's last entries and today's first). */
+const daysLine = (heads: Head[]) => heads.map((h) => `${h.day.slice(5)} 1-${h.seq}`).join(', ');
+
+/** Shown while the Coinbase wallet sends and Base mines (about 10 s): what this pin carries. */
 export function pinningCard(s: AnchorStatus, nowMs: number): Card {
-  const t = s.today;
+  const heads = s.inflight ?? s.next;
+  const one = heads.length === 1 ? heads[0]! : undefined;
   return card(
     'PINNING ON BASE',
     [
-      t.head ? `${t.day} entries 1-${t.entries} | head ${t.head.slice(0, 10)}…` : `${t.day}: no entries`,
+      one ? `${one.day} entries 1-${one.seq} | head ${one.head.slice(0, 10)}…` : heads.length ? daysLine(heads) : `${s.today.day}: nothing new`,
       '0 ETH to itself on Base Sepolia (testnet)',
       s.role === 'follower' ? `asking pid ${s.heldBy} to pin it now` : 'waiting for a block, about 10 s',
     ],
@@ -106,7 +111,7 @@ export function pinnedCard(r: PinResult, s: AnchorStatus, nowMs: number): Card {
   return card(
     `PINNED ON BASE: BLOCK ${num(r.block!)}`,
     [
-      `${top.day} entries 1-${top.seq} | ${hhmmss(r.time ?? rec.at)}`,
+      `${rec.heads.length === 1 ? `${top.day} entries 1-${top.seq}` : daysLine(rec.heads)} | ${hhmmss(r.time ?? rec.at)}`,
       `tx ${rec.tx.slice(0, 10)}…${r.feeWei !== undefined ? ` | fee ${fmtEth(r.feeWei, 9)} ETH` : ''}`,
       s.mode === 'demo' ? 'DEMO wallet: a throwaway, not the proof' : 'check it: npm run journal:proof',
     ],

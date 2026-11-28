@@ -4,7 +4,7 @@
  * is chain 84532; anything else (mainnet included) is refused, as with every
  * EYELINE venue.
  */
-import { fetchJson } from '../http.js';
+import { fetchJson, HttpError } from '../http.js';
 
 export const NETWORK = 'base-sepolia' as const;
 export const CHAIN_ID = 84532;
@@ -39,20 +39,49 @@ export interface RpcBlock {
   timestamp: string;
 }
 
+export interface RpcCall {
+  method: string;
+  params: unknown[];
+}
+
 export interface Rpc {
   call<T>(method: string, params: unknown[]): Promise<T>;
+  /** Many calls, few requests (JSON-RPC batches); answers in the order asked. Optional: callers fall back to `call`. */
+  batch?<T>(calls: RpcCall[]): Promise<T[]>;
 }
 
 export interface RpcOptions {
   urls?: string[];
   fetchImpl?: typeof fetch;
   timeoutMs?: number;
+  /** Rounds over all the URLs before a call gives up (a busy public node answers 429 now and then). */
+  rounds?: number;
+  sleep?: (ms: number) => Promise<void>;
+  now?: () => number;
 }
+
+/** The wait before the second and third rounds. */
+const BACKOFF_MS = [500, 1500];
+/**
+ * sepolia.base.org allows 25 calls a second and counts each call in a batch
+ * ("-32007: 25/second request limit reached"); one-at-a-time requests get
+ * slowed to ~4 a second instead. So: batches of 20, one a second, and the calls
+ * a node refused for its limit asked again.
+ */
+const BATCH_SIZE = 20;
+const BATCH_EVERY_MS = 1000;
+const BATCH_ROUNDS = 6;
+
+type RpcAnswer = { id?: number; result?: unknown; error?: { code?: number; message?: string } };
 
 export function publicRpc(o: RpcOptions = {}): Rpc {
   const urls = o.urls?.length ? o.urls : PUBLIC_RPCS;
+  const rounds = Math.max(1, o.rounds ?? 3);
+  const sleep = o.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
+  const now = o.now ?? Date.now;
   const checked = new Set<string>();
   let id = 0;
+  let lastBatchAt: number | undefined;
   const raw = async <T>(url: string, method: string, params: unknown[]): Promise<T> => {
     const body = await fetchJson<{ result?: T; error?: { message?: string } }>(url, {
       method: 'POST',
@@ -64,25 +93,84 @@ export function publicRpc(o: RpcOptions = {}): Rpc {
     if (body?.error) throw new Error(`${method}: ${body.error.message ?? 'RPC error'}`);
     return body?.result as T;
   };
-  return {
-    async call<T>(method: string, params: unknown[]): Promise<T> {
-      let last: unknown;
+  /** Each node is asked its chain once; anything but Base Sepolia (mainnet included) is refused. */
+  const ensureChain = async (url: string) => {
+    if (checked.has(url)) return;
+    const chain = Number(await raw<string>(url, 'eth_chainId', []));
+    if (chain !== CHAIN_ID) throw new WrongChainError(`${new URL(url).host} is chain ${chain}, not Base Sepolia (${CHAIN_ID}): refused`);
+    checked.add(url);
+  };
+  /** Rounds over the nodes with backoff; a wrong chain is never retried. */
+  const withNodes = async <R>(f: (url: string) => Promise<R>): Promise<R> => {
+    let last: unknown;
+    for (let round = 0; round < rounds; round++) {
+      if (round) await sleep(BACKOFF_MS[round - 1] ?? BACKOFF_MS.at(-1)!);
       for (const url of urls) {
         try {
-          if (!checked.has(url)) {
-            const chain = Number(await raw<string>(url, 'eth_chainId', []));
-            if (chain !== CHAIN_ID) throw new WrongChainError(`${new URL(url).host} is chain ${chain}, not Base Sepolia (${CHAIN_ID}): refused`);
-            checked.add(url);
-          }
-          return await raw<T>(url, method, params);
+          await ensureChain(url);
+          return await f(url);
         } catch (e) {
-          if (e instanceof WrongChainError) throw e;
+          if (e instanceof WrongChainError) throw e; // never retried: that node is not Base Sepolia
           last = e;
         }
       }
-      throw last instanceof Error ? last : new Error(String(last));
-    },
+    }
+    throw last instanceof Error ? last : new Error(String(last));
   };
+  const call = <T>(method: string, params: unknown[]): Promise<T> => withNodes((url) => raw<T>(url, method, params));
+  /** One JSON-RPC batch, answers in the order asked; null when the node takes no batches (it answers with something else). */
+  const postBatch = (calls: RpcCall[]): Promise<RpcAnswer[] | null> =>
+    withNodes(async (url) => {
+      const first = id + 1;
+      id += calls.length;
+      let body: unknown;
+      try {
+        body = await fetchJson<unknown>(url, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify(calls.map((c, k) => ({ jsonrpc: '2.0', id: first + k, method: c.method, params: c.params }))),
+          timeoutMs: o.timeoutMs ?? 20_000,
+          fetchImpl: o.fetchImpl,
+        });
+      } catch (e) {
+        // Refused as a request (not rate-limited, not down): this node takes no batches.
+        if (e instanceof HttpError && e.status >= 400 && e.status < 500 && e.status !== 429) return null;
+        throw e;
+      }
+      if (!Array.isArray(body)) return null;
+      const byId = new Map((body as RpcAnswer[]).map((a) => [a.id, a]));
+      return calls.map((_, k) => byId.get(first + k) ?? { error: { message: 'no answer for this call in the batch' } });
+    });
+  const batch = async <T>(calls: RpcCall[]): Promise<T[]> => {
+    const out = new Array<T>(calls.length);
+    for (let i = 0; i < calls.length; i += BATCH_SIZE) {
+      let todo = [...Array(Math.min(BATCH_SIZE, calls.length - i)).keys()].map((k) => i + k);
+      for (let round = 0; todo.length; round++) {
+        if (lastBatchAt !== undefined) {
+          const wait = lastBatchAt + BATCH_EVERY_MS - now();
+          if (wait > 0) await sleep(wait);
+        }
+        lastBatchAt = now();
+        const answers = await postBatch(todo.map((j) => calls[j]!));
+        if (!answers) {
+          for (const j of todo) out[j] = await call<T>(calls[j]!.method, calls[j]!.params); // one at a time, then
+          break;
+        }
+        const again: number[] = [];
+        let why = '';
+        answers.forEach((a, k) => {
+          if (a.error) {
+            again.push(todo[k]!);
+            why = a.error.message ?? 'RPC error';
+          } else out[todo[k]!] = a.result as T;
+        });
+        if (again.length && round + 1 >= BATCH_ROUNDS) throw new Error(`${calls[again[0]!]!.method}: ${why}`);
+        todo = again;
+      }
+    }
+    return out;
+  };
+  return { call, batch };
 }
 
 class WrongChainError extends Error {}

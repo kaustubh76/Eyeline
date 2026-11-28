@@ -56,7 +56,12 @@ export function registerJournalBot(bot: TelegramBot, journal: Journal, anchors: 
     // answer now, send the result when the chain has answered.
     void proofText({ dir: journal.dir, rpc, status: anchors.status() })
       .then((r) => bot.send(r.text, r.url ? [[{ text: 'View on BaseScan', url: r.url }]] : undefined))
-      .catch((e: unknown) => o.log(`telegram: /proof failed (${(e as Error).message})`));
+      .catch((e: unknown) => {
+        const why = (e as Error).message;
+        o.log(`telegram: /proof failed (${why})`);
+        // Never leave the chat at "Checking...".
+        return bot.send(`Couldn't reach Base Sepolia (${escapeHtml(why.slice(0, 120))}). Nothing is wrong with the journal for that; try /proof again in a minute.`).catch(() => undefined);
+      });
     return 'Checking the journal against Base Sepolia...';
   });
 }

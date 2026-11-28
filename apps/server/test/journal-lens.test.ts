@@ -42,7 +42,7 @@ function glasses() {
 const settle = (ms = 150) => new Promise((r) => setTimeout(r, ms));
 
 /** The Coinbase wallet, answering when the test lets it. */
-function fakeAnchors(delay?: Promise<void>) {
+function fakeAnchors(delay?: Promise<void>, over: Partial<AnchorStatus> = {}) {
   const status: AnchorStatus = {
     mode: 'demo',
     address: '0xDe70000000000000000000000000000000000002',
@@ -50,8 +50,10 @@ function fakeAnchors(delay?: Promise<void>) {
     everyMin: 15,
     today: { day: '2026-11-27', entries: 9, chainOk: true, head: 'ab'.repeat(32), pinned: 0 },
     pending: 9,
+    next: [{ day: '2026-11-27', seq: 9, head: 'ab'.repeat(32) }],
     alarms: [],
     budget: { used: 0, cap: 1500 },
+    ...over,
   };
   const result: PinResult = {
     ok: true,
@@ -96,6 +98,24 @@ describe('the journal on the lens, through the wearer', () => {
     expect(g.last()!.title).toBe('PINNED ON BASE: BLOCK 64,300,000');
     expect(g.last()!.body[2]).toBe('DEMO wallet: a throwaway, not the proof');
     expect(a.calls()).toBe(1);
+    w.dispose();
+  });
+
+  it('nothing to pin: the lens says so at once, with no PINNING card and no call to the wallet', async () => {
+    const a = fakeAnchors(undefined, { pending: 0, next: [], today: { day: '2026-11-27', entries: 9, chainOk: true, head: 'ab'.repeat(32), pinned: 9 } });
+    s.anchors = a.service;
+    const reg = new Registry(s, 60_000);
+    const g = glasses();
+    const w = reg.attach('device-journal-nothing', {}, g.send, { fresh: true });
+    await settle();
+    w.showJournal();
+    const j = g.last()!;
+    expect(j.body[1]).toMatch(/^all pinned \|/);
+    await w.input('click', { cardId: j.id, rev: j.rev, shownForMs: 1000 });
+    expect(g.last()!.title).toBe('NOTHING NEW TO PIN');
+    expect(g.last()!.body[0]).toBe('2026-11-27 entries 1-9 are already pinned');
+    expect(g.frames().map((f) => f?.title)).not.toContain('PINNING ON BASE');
+    expect(a.calls()).toBe(0);
     w.dispose();
   });
 

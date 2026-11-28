@@ -128,6 +128,21 @@ export function anchorsThisMonth(records: AnchorRecord[], now: number): number {
   return records.filter((r) => r.at.startsWith(month)).length;
 }
 
+/**
+ * Minutes between scheduled anchors: `everyMin` (JOURNAL_ANCHOR_MIN), stretched
+ * when the month's budget would otherwise run out before the month does. A
+ * journal that changes all the time is then pinned every ~30 min all month,
+ * instead of every 15 min until the 16th and then not at all. With the budget
+ * used up: the minutes until the next month starts.
+ */
+export function paceMin(records: AnchorRecord[], now: number, everyMin: number, budget = MONTHLY_BUDGET): number {
+  const d = new Date(now);
+  const minutesLeft = (Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 1) - now) / 60_000;
+  const left = budget - anchorsThisMonth(records, now);
+  if (left <= 0) return Math.max(1, Math.ceil(minutesLeft));
+  return Math.max(everyMin, Math.ceil(minutesLeft / left));
+}
+
 /** The newest anchor, for a status line on the lens or in Telegram. */
 export function latestAnchor(dir: string): (AnchorRecord & { url: string }) | null {
   const r = readAnchors(dir).at(-1);
@@ -144,9 +159,11 @@ export interface Alarm {
 /**
  * Which days have entries newer than their last anchor, and which days no
  * longer match an anchor already made (a rewritten or shortened file). A day
- * with an alarm is never re-anchored: that would pin the rewrite.
+ * with an alarm is never re-anchored: that would pin the rewrite. `newer`
+ * counts the entries after each day's last anchor, every day together (just
+ * after midnight, yesterday's last entries are still waiting).
  */
-export function pendingHeads(snaps: DaySnapshot[], records: AnchorRecord[]): { pending: Head[]; alarms: Alarm[] } {
+export function pendingHeads(snaps: DaySnapshot[], records: AnchorRecord[]): { pending: Head[]; alarms: Alarm[]; newer: number } {
   const pins = new Map<string, Map<number, string>>();
   for (const r of records) {
     for (const h of r.heads) {
@@ -157,6 +174,7 @@ export function pendingHeads(snaps: DaySnapshot[], records: AnchorRecord[]): { p
   }
   const pending: Head[] = [];
   const alarms: Alarm[] = [];
+  let newer = 0;
   for (const s of snaps) {
     const p = pins.get(s.day);
     let rewritten = false;
@@ -176,9 +194,12 @@ export function pendingHeads(snaps: DaySnapshot[], records: AnchorRecord[]): { p
     if (s.broken) alarms.push({ day: s.day, reason: `chain breaks at line ${s.broken.line} (${s.broken.reason}); only the part before it is anchored` });
     if (rewritten || !s.seq || !s.head) continue;
     const top = p ? Math.max(...p.keys()) : 0;
-    if (s.seq > top) pending.push({ day: s.day, seq: s.seq, head: s.head });
+    if (s.seq > top) {
+      pending.push({ day: s.day, seq: s.seq, head: s.head });
+      newer += s.seq - top;
+    }
   }
-  return { pending, alarms };
+  return { pending, alarms, newer };
 }
 
 /* -------------------------------- anchoring -------------------------------- */
@@ -404,17 +425,79 @@ export interface ProofReport {
 
 const shortHash = (h: string) => `${h.slice(0, 10)}…`;
 
+/** Reads in flight at once while the proof fetches its anchors (public nodes throttle bursts). */
+const FETCH_CONCURRENCY = 8;
+
+/** `f` over `items`, at most `limit` at a time, results in order; the first failure rejects once the rest have settled. */
+async function mapLimit<T, R>(items: T[], limit: number, f: (x: T) => Promise<R>): Promise<R[]> {
+  const out = new Array<R>(items.length);
+  let next = 0;
+  let failure: { e: unknown } | null = null;
+  const worker = async () => {
+    while (next < items.length && !failure) {
+      const i = next++;
+      try {
+        out[i] = await f(items[i]!);
+      } catch (e) {
+        failure ??= { e };
+      }
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
+  if (failure) throw (failure as { e: unknown }).e;
+  return out;
+}
+
+type Fetched = { tx: RpcTx | null; receipt: RpcReceipt | null; block: RpcBlock | null } | null;
+
+/**
+ * Each anchor's transaction, receipt and block (null: not from `address`).
+ * With batches: three rounds of JSON-RPC batches (about 1 s per 20 calls on a
+ * public node); without, several single calls at a time.
+ */
+async function fetchAnchors(records: AnchorRecord[], address: string, rpc: Rpc): Promise<Fetched[]> {
+  const ours = records.map((r) => r.from.toLowerCase() === address);
+  if (!rpc.batch) {
+    return mapLimit(records, FETCH_CONCURRENCY, async (r) => {
+      if (r.from.toLowerCase() !== address) return null;
+      const tx = await rpc.call<RpcTx | null>('eth_getTransactionByHash', [r.tx]);
+      if (!tx) return { tx, receipt: null, block: null };
+      const receipt = await rpc.call<RpcReceipt | null>('eth_getTransactionReceipt', [r.tx]);
+      const block = receipt && Number(receipt.status) === 1 ? await rpc.call<RpcBlock>('eth_getBlockByNumber', [receipt.blockNumber, false]) : null;
+      return { tx, receipt, block };
+    });
+  }
+  const batch = rpc.batch.bind(rpc);
+  const out: Fetched[] = records.map((_, i) => (ours[i] ? { tx: null, receipt: null, block: null } : null));
+  const want = [...records.keys()].filter((i) => ours[i]);
+  const txs = await batch<RpcTx | null>(want.map((i) => ({ method: 'eth_getTransactionByHash', params: [records[i]!.tx] })));
+  want.forEach((i, k) => (out[i]!.tx = txs[k] ?? null));
+  const found = want.filter((i) => out[i]!.tx);
+  const receipts = await batch<RpcReceipt | null>(found.map((i) => ({ method: 'eth_getTransactionReceipt', params: [records[i]!.tx] })));
+  found.forEach((i, k) => (out[i]!.receipt = receipts[k] ?? null));
+  const mined = found.filter((i) => out[i]!.receipt && Number(out[i]!.receipt!.status) === 1);
+  const blocks = await batch<RpcBlock | null>(mined.map((i) => ({ method: 'eth_getBlockByNumber', params: [out[i]!.receipt!.blockNumber, false] })));
+  mined.forEach((i, k) => (out[i]!.block = blocks[k] ?? null));
+  return out;
+}
+
 /**
  * Check every anchor against Base Sepolia and the journal on disk. Needs no
  * keys: a public RPC and the files. `address` pins the wallet (the README
  * publishes it); without it, the address of the first anchor is used.
+ *
+ * Completeness: every transaction the wallet has sent must be a listed anchor.
+ * `copy`: the directory is a copy taken at some point (docs/proof); the wallet
+ * kept pinning afterwards. Then every transaction up to the copy's newest
+ * anchor must be listed (dropping one is still caught), and the ones after it
+ * are counted in a note: they pin entries newer than the copy.
  *
  * `demo`: a throwaway journal pinned by the demo wallet. Its anchors must say
  * DEMO_MAGIC, and "every transaction of the wallet is a listed anchor" is not
  * checked (the demo wallet pins every simulator and e2e run). `refuse` lists
  * addresses a demo journal may never be pinned from (the journal's real wallet).
  */
-export async function verifyAnchors(o: { dir: string; rpc: Rpc; address?: string; now?: () => number; demo?: boolean; refuse?: string[] }): Promise<ProofReport> {
+export async function verifyAnchors(o: { dir: string; rpc: Rpc; address?: string; now?: () => number; demo?: boolean; refuse?: string[]; copy?: boolean }): Promise<ProofReport> {
   const now = o.now?.() ?? Date.now();
   const magic = o.demo ? DEMO_MAGIC : MAGIC;
   const records = readAnchors(o.dir);
@@ -430,13 +513,17 @@ export async function verifyAnchors(o: { dir: string; rpc: Rpc; address?: string
   const pinnedHead = new Map<string, string>();
   const nonces = new Set<number>();
 
-  for (const r of records) {
+  // The chain's side of every anchor, fetched up front (in batches when the node takes them); checked in order below.
+  const chain = await fetchAnchors(records, address, o.rpc);
+
+  for (const [i, r] of records.entries()) {
     const id = shortHash(r.tx);
-    if (r.from.toLowerCase() !== address) {
+    const fetched = chain[i];
+    if (!fetched) {
       problems.push(`${id}: recorded as sent from ${r.from}, not the wallet ${address}`);
       continue;
     }
-    const tx = await o.rpc.call<RpcTx | null>('eth_getTransactionByHash', [r.tx]);
+    const tx = fetched.tx;
     if (!tx) {
       if (now - Date.parse(r.at) < 10 * 60_000) notes.push(`${id}: sent ${Math.round((now - Date.parse(r.at)) / 1000)} s ago, not visible yet`);
       else problems.push(`${id}: not on Base Sepolia (never mined, or dropped)`);
@@ -454,17 +541,16 @@ export async function verifyAnchors(o: { dir: string; rpc: Rpc; address?: string
       continue;
     }
     if (JSON.stringify(heads) !== JSON.stringify(r.heads)) problems.push(`${id}: the heads on chain differ from ${ANCHORS_FILE} (the chain wins)`);
-    const receipt = await o.rpc.call<RpcReceipt | null>('eth_getTransactionReceipt', [r.tx]);
+    const { receipt, block } = fetched;
     if (!receipt) {
       notes.push(`${id}: pending`);
       continue;
     }
-    if (Number(receipt.status) !== 1) {
+    if (Number(receipt.status) !== 1 || !block) {
       problems.push(`${id}: failed on chain (status ${Number(receipt.status)})`);
       continue;
     }
     nonces.add(Number(tx.nonce));
-    const block = await o.rpc.call<RpcBlock>('eth_getBlockByNumber', [receipt.blockNumber, false]);
     const time = Number(block.timestamp) * 1000;
     anchors.push({ tx: r.tx, url: txUrl(r.tx), block: Number(receipt.blockNumber), time: new Date(time).toISOString(), heads });
     for (const h of heads) {
@@ -488,12 +574,21 @@ export async function verifyAnchors(o: { dir: string; rpc: Rpc; address?: string
     }
   }
 
-  // Completeness: every transaction this wallet ever sent must be one of the anchors above.
+  // Completeness: every transaction this wallet ever sent (up to a copy's newest anchor) must be one of the anchors above.
   if (o.demo) notes.push('demo wallet: it pins every simulator and e2e run, so "every transaction of the wallet is a listed anchor" is not checked');
   else {
     const sent = await sentCount(o.rpc, address);
-    const missing = [...Array(sent).keys()].filter((n) => !nonces.has(n));
-    if (missing.length) problems.push(`the wallet has sent ${sent} transactions but only ${nonces.size} are listed anchors (nonce ${missing.slice(0, 5).join(', ')} missing): the record of anchors is incomplete`);
+    if (o.copy) {
+      const top = nonces.size ? Math.max(...nonces) : -1;
+      const missing = [...Array(top + 1).keys()].filter((n) => !nonces.has(n));
+      if (missing.length) problems.push(`the wallet's first ${top + 1} transactions (up to this copy's newest anchor) are not all listed anchors (nonce ${missing.slice(0, 5).join(', ')} missing): the record of anchors is incomplete`);
+      const after = sent - (top + 1);
+      const newest = anchors.at(-1)?.time;
+      if (after > 0) notes.push(`a copy: the wallet has sent ${after} more transaction${after === 1 ? '' : 's'} since its newest anchor${newest ? ` (${newest.slice(0, 16).replace('T', ' ')} UTC)` : ''}; they came after this copy and are not checked here`);
+    } else {
+      const missing = [...Array(sent).keys()].filter((n) => !nonces.has(n));
+      if (missing.length) problems.push(`the wallet has sent ${sent} transactions but only ${nonces.size} are listed anchors (nonce ${missing.slice(0, 5).join(', ')} missing): the record of anchors is incomplete`);
+    }
     if ([...nonces].some((n) => n >= sent)) problems.push('a listed anchor has a nonce the chain has not reached');
   }
 

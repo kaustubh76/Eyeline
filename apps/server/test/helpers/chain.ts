@@ -52,6 +52,8 @@ export function fakeChain(address = WALLET) {
     return hash;
   };
   const calls: { text: string; nonce?: number }[] = [];
+  /** The wallet's balance (0.01 ETH unless a test sets it) and the faucet claims made. */
+  const gas = { balance: 10_000_000_000_000_000n, claims: 0 };
   const sink: AnchorSink = {
     async anchor(text: string, o: { nonce?: number } = {}) {
       calls.push({ text, nonce: o.nonce });
@@ -65,13 +67,13 @@ export function fakeChain(address = WALLET) {
       if (method === 'eth_getTransactionReceipt') return (txs.get(p0)?.receipt ?? null) as T;
       if (method === 'eth_getBlockByNumber') return [...txs.values()].find((x) => x.block.number === p0)!.block as T;
       if (method === 'eth_getTransactionCount') return `0x${(nonces.get(p0.toLowerCase()) ?? 0).toString(16)}` as T;
-      if (method === 'eth_getBalance') return '0x2386f26fc10000' as T; // 0.01 ETH
+      if (method === 'eth_getBalance') return `0x${gas.balance.toString(16)}` as T;
       throw new Error(`unexpected ${method}`);
     },
   };
   /** Coinbase's idempotency window passed: a resend is a new request. */
   const forget = () => requests.clear();
-  return { clock, sink, calls, rpc, txs, mine, send, nonces, fail, forget };
+  return { clock, sink, calls, rpc, txs, mine, send, nonces, fail, forget, gas };
 }
 
 export type FakeChain = ReturnType<typeof fakeChain>;
@@ -95,6 +97,8 @@ export function fakeCdp(chain: FakeChain, accounts: Record<string, string>, o: {
         return { transactionHash: chain.send(s.address, hexUtf8(s.transaction.data), { nonce: s.transaction.nonce, key: s.idempotencyKey }) as Hex };
       },
       async requestFaucet() {
+        chain.gas.claims++;
+        chain.gas.balance += 100_000_000_000_000n; // 0.0001 ETH, like Coinbase's faucet
         return { transactionHash: '0xfa' };
       },
     },

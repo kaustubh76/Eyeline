@@ -29,20 +29,29 @@ const base: AnchorStatus = {
   today: { day: '2026-11-27', entries: 174, chainOk: true, head: HEAD, pinned: 168 },
   last: { tx: `0x95be03a1${'f'.repeat(56)}`, url: 'https://sepolia.basescan.org/tx/0x95', at: '2026-11-27T11:05:08.000Z', heads: [{ day: '2026-11-27', seq: 168, head: HEAD }], block: 64_278_200, time: '2026-11-27T11:05:10.000Z' },
   pending: 6,
+  next: [{ day: '2026-11-27', seq: 174, head: HEAD }],
   alarms: [],
   budget: { used: 9, cap: 1500 },
 };
+/** 00:02 UTC: nothing today yet, yesterday's last entries not pinned. */
+const afterMidnight: AnchorStatus = { ...base, today: { day: '2026-11-28', entries: 0, chainOk: true, pinned: 0 }, pending: 4, next: [{ day: '2026-11-27', seq: 178, head: HEAD }] };
+/** A pin that carries two days: yesterday's tail and today's first entries. */
+const twoDays: AnchorStatus = { ...afterMidnight, today: { day: '2026-11-28', entries: 3, chainOk: true, head: HEAD, pinned: 0 }, pending: 7, next: [{ day: '2026-11-27', seq: 1178, head: HEAD }, { day: '2026-11-28', seq: 1003, head: HEAD }] };
 const states: AnchorStatus[] = [
   base,
   { ...base, last: { ...base.last!, block: undefined, time: undefined } },
   { ...base, role: 'follower', heldBy: 90162 },
-  { ...base, pending: 0, today: { ...base.today, pinned: 174 } },
+  { ...base, pending: 0, next: [], today: { ...base.today, pinned: 174 } },
   { ...base, mode: 'demo', address: '0xDe70000000000000000000000000000000000002' },
   { ...base, mode: 'off', reason: 'demo mode (EYELINE_MOCK): JOURNAL_ANCHOR=demo pins with the demo wallet', address: undefined },
   { ...base, mode: 'off', reason: 'no Coinbase key: set COINBASE_API_KEY_ID/SECRET, then npm run wallet:setup', today: { day: '2026-11-27', entries: 0, chainOk: true, pinned: 0 }, last: undefined },
   { ...base, alarms: [{ day: '2026-11-27', reason: 'entry #66 no longer matches its anchor (the day was rewritten)' }] },
   { ...base, last: undefined, today: { ...base.today, entries: 1, pinned: 0 }, pending: 1 },
   { ...base, today: { ...base.today, entries: 1234, pinned: 1200 }, pending: 34, role: 'follower', heldBy: 1234567 },
+  afterMidnight,
+  twoDays,
+  { ...twoDays, inflight: [{ day: '2026-11-27', seq: 1170, head: HEAD }] },
+  { ...base, everyMin: 30 },
 ];
 const pinned: PinResult = {
   ok: true,
@@ -79,6 +88,22 @@ describe('the decision journal on the lens', () => {
     expect(layoutCard(pinnedCard(pinned, { ...base, mode: 'demo' }, NOW), NOW).body[2]).toBe('DEMO wallet: a throwaway, not the proof');
     expect(layoutCard(journalCard(states[5]!, NOW), NOW).hint).toBe('2x close'); // pinning off: no pin action
     expect(layoutCard(journalCard(states[7]!, NOW), NOW).title).toBe('JOURNAL ALARM: 2026-11-27');
+  });
+
+  it("just after midnight: yesterday's tail is still to pin, and a pin names every day it carries", () => {
+    const j = layoutCard(journalCard(afterMidnight, NOW), NOW);
+    expect(j.title).toBe('JOURNAL: NO ENTRIES TODAY');
+    expect(j.body[1]).toBe('4 newer not pinned | auto every 15 min');
+    expect(j.hint).toBe('tap pin now | 2x close');
+    expect(layoutCard(pinningCard(afterMidnight, NOW), NOW).body[0]).toBe('2026-11-27 entries 1-178 | head 5a32dc00ee…');
+    expect(layoutCard(pinningCard(twoDays, NOW), NOW).body[0]).toBe('11-27 1-1178, 11-28 1-1003');
+    // A request in flight is what goes out first, exactly as it was.
+    expect(layoutCard(pinningCard({ ...twoDays, inflight: [{ day: '2026-11-27', seq: 1170, head: HEAD }] }, NOW), NOW).body[0]).toBe('2026-11-27 entries 1-1170 | head 5a32dc00ee…');
+    const both: PinResult = { ...pinned, record: { ...pinned.record!, heads: twoDays.next } };
+    expectFits(pinnedCard(both, twoDays, NOW));
+    expect(layoutCard(pinnedCard(both, twoDays, NOW), NOW).body[0]).toBe('11-27 1-1178, 11-28 1-1003 | 12:05:42 UTC');
+    // The cadence shown is the real one (stretched to last the month's budget).
+    expect(layoutCard(journalCard({ ...base, everyMin: 30 }, NOW), NOW).body[1]).toBe('6 newer not pinned | auto every 30 min');
   });
 
   it('each state is a new card (a tap on it is never stale), sticky until it expires', () => {
