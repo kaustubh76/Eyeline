@@ -1,7 +1,9 @@
 /**
  * EYELINE's trading wallet (a Coinbase CDP server account on Base Sepolia).
  *
- *   npm run trader:setup            attach the swaps-only policy, check it with Coinbase's simulator
+ *   npm run trader:setup            attach the swaps-only policy (checked with Coinbase's simulator when new)
+ *   npm run trader:setup -- --probe check it again (about 10 Coinbase operations: keep it out of routine use,
+ *                                   the free 5,000 a month are nearly all the journal's)
  *   npm run trader:status           read-only: balances, pool vs market, budget, position
  *   npm run trader:align [-- --dry] move the 0.01% WETH/USDC pool back to the market (one swap)
  *
@@ -30,6 +32,11 @@ async function main(): Promise<void> {
     const p = await ensureTraderPolicy(cdp);
     log(`${TRADER_ACCOUNT} ${p.address} (${addressUrl(p.address)})`);
     log(`policy ${p.id.slice(0, 8)} ${p.created ? 'created and attached' : 'already attached'}: swaps on Base Sepolia only`);
+    if (!p.created && !rest.includes('--probe')) {
+      log('not re-checked: -- --probe asks Coinbase again (about 10 operations from the free tier the journal relies on)');
+      return;
+    }
+    log("checking it with Coinbase's simulator (nothing is signed or sent; about 10 operations, outside the trade budget)");
     let ok = true;
     for (const r of await wallet.probe()) {
       ok &&= r.ok;
