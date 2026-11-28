@@ -27,6 +27,7 @@ export type JournalEvent =
   | 'pair_failed'
   | 'pair_trimmed'
   | 'pair_closed'
+  | 'pair_void'
   | 'unwound'
   | 'unhedged'
   | 'liquidated'

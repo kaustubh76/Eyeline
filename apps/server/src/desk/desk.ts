@@ -59,6 +59,8 @@ export class Desk {
   private flips = new Set<string>();
   private unhedgedSeen = new Set<string>();
   private exitNoted = new Set<string>();
+  /** A failed experiment close is retried after this time, not every tick (each attempt is journaled). */
+  private exitRetryAt = new Map<string, number>();
   private ticking: Promise<void> | null = null;
   /** False when another process runs this desk: then this one only reads. */
   owner = false;
@@ -197,6 +199,7 @@ export class Desk {
   }
 
   private async tickOnce(): Promise<void> {
+    for (const p of this.exec.voidReplays()) this.o.log?.(`desk: ${p.symbol} pair ${p.id} is void: ${p.void!.reason}`);
     await this.experimentTick().catch((e) => this.o.log?.(`desk: experiment check failed (${(e as Error).message})`));
     if (this.now() - this.lastAccrue >= (this.o.accrueEveryMs ?? 300_000)) {
       this.lastAccrue = this.now();
@@ -308,9 +311,15 @@ export class Desk {
         this.exitNoted.add(key);
         this.journal?.record({ event: 'experiment', actor: 'cli', symbol: p.symbol, pair: p.id, reason, data: { exit: true, tag: st.tag, carryNowAprPct: round(h.carryNowAprPct), distPct: round(h.worst.distPct), netUsd: round(h.netUsd) } }, this.o.log);
       }
+      if (this.now() < (this.exitRetryAt.get(p.id) ?? 0)) continue;
       const r = await this.exec.trim(p.id, 1, { clientId: `${p.id}-exit`, actor: 'cli', tag: st.tag });
-      if (r.ok) this.o.log?.(`desk: experiment closed ${p.symbol} (${reason}) | net ${money(this.result(r.pair).netUsd)}`);
-      else this.o.log?.(`desk: experiment could not close ${p.symbol} yet: ${r.error}`);
+      if (r.ok) {
+        this.exitRetryAt.delete(p.id);
+        this.o.log?.(`desk: experiment closed ${p.symbol} (${reason}) | net ${money(this.result(r.pair).netUsd)}`);
+      } else {
+        this.exitRetryAt.set(p.id, this.now() + 300_000);
+        this.o.log?.(`desk: experiment could not close ${p.symbol} yet (retry in 5 min): ${r.error}`);
+      }
     }
   }
 
@@ -402,7 +411,10 @@ export class Desk {
     }
     this.journal?.record({ event: 'experiment', actor: 'cli', data: { check: true, tag: st.tag, considered } }, this.o.log);
     for (const c of fresh) {
-      const r = await this.exec.open(c, st.usd, { clientId: `${st.tag}-${c.symbol}`, actor: 'cli', tag: st.tag });
+      // One client id per open: a coin opened again after its close must trade again, not get its first fills back.
+      const nth = this.pairs.all().filter((p) => p.tag === st.tag && p.symbol === c.symbol).length + 1;
+      const clientId = nth === 1 ? `${st.tag}-${c.symbol}` : `${st.tag}-${c.symbol}-${nth}`;
+      const r = await this.exec.open(c, st.usd, { clientId, actor: 'cli', tag: st.tag });
       if (r.ok) this.o.log?.(`desk: experiment opened ${c.symbol} (${r.pair.short.label} / ${r.pair.long.label}, ${c.netAprPct.toFixed(0)}% net)`);
       else this.o.log?.(`desk: experiment could not open ${c.symbol}: ${r.error}`);
     }
@@ -431,10 +443,11 @@ export class Desk {
     return { chosen, considered, rule: ruleText(n, usd) };
   }
 
-  /** Funding booked today (UTC), from the journal. */
+  /** Funding booked today (UTC), from the journal; a void pair's funding never happened. */
   fundingToday(): number {
     if (!this.journal) return 0;
-    return this.journal.read().reduce((a, e) => a + (e.event === 'funding' ? Number(e.data?.['usd'] ?? 0) : 0), 0);
+    const voided = new Set((this.owner ? this.pairs : new PairBook(this.store)).all().filter((p) => p.void).map((p) => p.id));
+    return this.journal.read().reduce((a, e) => a + (e.event === 'funding' && !(e.pair && voided.has(e.pair)) ? Number(e.data?.['usd'] ?? 0) : 0), 0);
   }
 }
 

@@ -6,8 +6,10 @@ import { describe, expect, it } from 'vitest';
 import { FundingBoard } from '../src/desk/board.js';
 import { aprPct, bestCarry, cardWorthy, DEFAULT_PARAMS, evaluate, hourly, rankHedgeVenues, realizedAprPct, scan, walk, withBooks } from '../src/desk/carry.js';
 import { PaperBook, PaperVenue, liqEstimate } from '../src/desk/paper.js';
+import { statusCard } from '@eyeline/conversation-kit';
 import { Desk, type DeskEvent } from '../src/desk/desk.js';
-import { commonLot, PairBook, PairExecutor, pairHealth, roundLot } from '../src/desk/pairs.js';
+import { DeskLens, type DeskHost } from '../src/desk/lens.js';
+import { commonLot, PairBook, PairExecutor, pairHealth, roundLot, type Pair } from '../src/desk/pairs.js';
 import type { Book, FundingPrint, LegFill, LegVenue, LotRule, PerpTicker, VenueFeed, VenueId } from '../src/desk/types.js';
 import { BinanceFeed } from '../src/desk/venues/binance.js';
 import { BybitFeed } from '../src/desk/venues/bybit.js';
@@ -266,12 +268,13 @@ class MemFeed implements VenueFeed {
   books = new Map<string, Book>();
   history: FundingPrint[] = [];
   lotRule: LotRule = { step: 0.01, min: 0.01 };
+  rate = 0.0001;
   constructor(
     readonly id: VenueId,
     public mark = 100,
   ) {}
   async tickers(): Promise<PerpTicker[]> {
-    return [tk(this.id, 0.0001, 8, this.mark - 0.01, this.mark + 0.01, { at: Date.now() })];
+    return [tk(this.id, this.rate, 8, this.mark - 0.01, this.mark + 0.01, { at: Date.now() })];
   }
   async book(symbol: string): Promise<Book> {
     return this.books.get(symbol) ?? { venue: this.id, symbol, bids: [[this.mark - 0.01, 1000]], asks: [[this.mark + 0.01, 1000]], at: Date.now() };
@@ -484,6 +487,114 @@ function deskRig() {
   };
   return { feeds, board, store, journal, desk, events, later, move };
 }
+
+describe('the pair-open result on the lens', () => {
+  it('prints fills as a trader reads them: SOL @ 70.96, never 70.960', async () => {
+    const { feeds, board, journal, desk } = deskRig();
+    feeds.bybit.mark = 70.96;
+    feeds.hyperliquid.mark = 70.96;
+    await board.refresh();
+    const results: { title: string; lines: string[] }[] = [];
+    const host: DeskHost = {
+      push: () => undefined,
+      result: (title, lines) => void results.push({ title, lines }),
+      toast: () => undefined,
+      undo: async () => ({ go: true }),
+      clientId: (id) => `c-${id}`,
+      nowMs: () => Date.now(),
+      session: () => undefined,
+      budget: () => null,
+      spent: () => undefined,
+      journal,
+      log: () => undefined,
+    };
+    const card = statusCard('▶ OPEN SOL CARRY $200/LEG?', [], Date.now(), 90, 'decision');
+    await new DeskLens(desk, host).open({ symbol: 'SOL', usd: 200, short: 'bybit', long: 'hyperliquid' }, card);
+    const done = results.find((r) => r.title === 'DONE: SOL PAIR OPEN');
+    expect(done, JSON.stringify(results)).toBeDefined();
+    expect(done!.lines[0]).toMatch(/^short 2\.8\d? @ 70\.9\d Bybit/);
+    expect(done!.lines[1]).toMatch(/^long 2\.8\d? @ 70\.9\d /);
+    expect(done!.lines.join(' ')).not.toMatch(/\d\.\d{3}\b|\d,\d{3}/);
+  });
+});
+
+describe('client ids: a coin opened again trades again', () => {
+  it('the experiment reopens a coin after its close with fresh fills at the new price, never its first fills', async () => {
+    const { feeds, board, store, journal, desk, move } = deskRig();
+    const now = Date.now();
+    feeds.bybit.rate = 0.0004;
+    feeds.hyperliquid.rate = -0.0002;
+    feeds.bybit.history = [1, 9, 17].map((h) => ({ at: now - h * 3_600_000, rate: 0.0004 }));
+    feeds.hyperliquid.history = [1, 9, 17].map((h) => ({ at: now - h * 3_600_000, rate: -0.0002 }));
+    await board.refresh();
+    const st = desk.startExperiment(1, 200);
+    await desk.tick();
+    const [a] = desk.experimentPairs();
+    expect(a?.status).toBe('open');
+    expect((await desk.exec.trim(a!.id, 1, { clientId: 'close-a', actor: 'cli', tag: st.tag })).ok).toBe(true);
+    await move(90);
+    store.write('desk/experiment.json', { ...desk.experiment()!, lastCheckAt: 0 }); // the next 30-min check
+    await desk.tick();
+    const all = desk.experimentPairs();
+    expect(all).toHaveLength(2);
+    const b = all[1]!;
+    expect(b.status).toBe('open');
+    expect(b.short.orderIds[0]).not.toBe(a!.short.orderIds[0]);
+    expect(b.long.orderIds[0]).not.toBe(a!.long.orderIds[0]);
+    expect(b.long.entryPx).toBeCloseTo(90, 1);
+    expect(journal.read().some((e) => e.event === 'pair_failed')).toBe(false);
+  });
+
+  it('the executor refuses a client id that already filled a pair: nothing new is sent, no second pair', async () => {
+    const { board, journal, desk } = deskRig();
+    await board.refresh();
+    const a = await desk.exec.open(carryFor(), 200, { clientId: 'same', actor: 'cli' });
+    if (!a.ok) throw new Error(a.error);
+    await desk.exec.trim(a.pair.id, 1, { clientId: 'close-a', actor: 'cli' });
+    const filled = journal.read().filter((e) => e.event === 'filled').length;
+    const b = await desk.exec.open(carryFor(), 200, { clientId: 'same', actor: 'cli' });
+    expect(b.ok).toBe(false);
+    if (!b.ok) expect(b.error).toMatch(/already belongs to/);
+    expect(desk.pairs.all()).toHaveLength(1);
+    expect(journal.read().filter((e) => e.event === 'filled')).toHaveLength(filled);
+    expect(journal.read().at(-1)?.event).toBe('pair_failed');
+  });
+
+  it("a pair recorded on an earlier pair's fills is void: closed, out of today's funding, journaled once", async () => {
+    const { board, journal, desk } = deskRig();
+    await board.refresh();
+    const a = await desk.exec.open(carryFor(), 200, { clientId: 'x', actor: 'cli', tag: 't' });
+    if (!a.ok) throw new Error(a.error);
+    const [s0, l0] = [a.pair.short.orderIds[0]!, a.pair.long.orderIds[0]!];
+    const qty = a.pair.short.qty;
+    await desk.exec.trim(a.pair.id, 1, { clientId: 'close-a', actor: 'cli', tag: 't' });
+    // What the experiment's reused client id produced on Nov 27-28: a second pair on the first one's fills.
+    const ghost: Pair = {
+      ...structuredClone(a.pair),
+      id: 'ghost',
+      status: 'unhedged',
+      openedAt: a.pair.openedAt + 1,
+      closedAt: undefined,
+      realizedUsd: -66.67,
+      short: { ...structuredClone(a.pair.short), qty, orderIds: [s0] },
+      long: { ...structuredClone(a.pair.long), qty: 0, orderIds: [l0] },
+    };
+    desk.pairs.add(ghost);
+    journal.append({ event: 'funding', actor: 'monitor', symbol: 'SOL', pair: 'ghost', data: { usd: 5 } });
+    const before = desk.fundingToday();
+    await desk.tick();
+    const g = desk.pairs.get('ghost')!;
+    expect(g.void?.replayOf).toBe(a.pair.id);
+    expect(g.status).toBe('closed');
+    expect(desk.pairs.get(a.pair.id)!.void).toBeUndefined();
+    expect(desk.fundingToday()).toBeCloseTo(before - 5, 6);
+    await desk.tick();
+    const voids = journal.read().filter((e) => e.event === 'pair_void');
+    expect(voids).toHaveLength(1);
+    expect(voids[0]!.data).toMatchObject({ replayOf: a.pair.id, orderIds: [s0, l0] });
+    expect(journal.verify().ok).toBe(true);
+  });
+});
 
 describe('paper liquidation and the experiment rule', () => {
   it('liquidates a paper leg whose mark reaches its liquidation price; the experiment then closes the leg left', async () => {

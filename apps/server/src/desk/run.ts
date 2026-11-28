@@ -45,8 +45,13 @@ async function status(): Promise<void> {
   if (!st || !all.length) return;
   const open = new Map(hs.map((h) => [h.pair.id, h.upnlUsd]));
   let total = 0;
-  log(`experiment ${st.tag} since ${st.startedAt}: ${all.length} pair(s), ${all.filter((p) => p.status === 'closed').length} closed`);
+  const voided = all.filter((p) => p.void);
+  log(`experiment ${st.tag} since ${st.startedAt}: ${all.length - voided.length} pair(s), ${all.filter((p) => p.status === 'closed' && !p.void).length} closed${voided.length ? ` (+${voided.length} void, not counted)` : ''}`);
   for (const p of all) {
+    if (p.void) {
+      log(`  void     ${p.symbol.padEnd(8)} ${p.short.label} / ${p.long.label} | not counted: ${p.void.reason}`);
+      continue;
+    }
     const r = desk.result(p, open.get(p.id) ?? 0);
     total += r.netUsd;
     const held = (((p.closedAt ?? Date.now()) - p.openedAt) / 3_600_000).toFixed(1);

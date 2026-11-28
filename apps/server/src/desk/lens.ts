@@ -2,7 +2,7 @@
  * The Desk on the glasses: what the wearer sees and taps. Wearer delegates
  * the desk_* intents, the Desk view and desk alerts here.
  */
-import { statusCard, type Card, type DeskProvider, type Tone } from '@eyeline/conversation-kit';
+import { fmtPrice, fmtQty, statusCard, type Card, type DeskProvider, type Tone } from '@eyeline/conversation-kit';
 import type { Journal } from '../journal.js';
 import { bestCarry, evaluate, hourly, per8hPct, rankHedgeVenues, signedPct, withBooks, type Carry } from './carry.js';
 import { carryCard, deskViewCard, flipCard, guardCard, pairDecisionCard, usd } from './cards.js';
@@ -130,7 +130,7 @@ export class DeskLens {
       const p = r.pair;
       const basis = ((p.short.entryPx - p.long.entryPx) / ((p.short.entryPx + p.long.entryPx) / 2)) * 100;
       this.host.log(`desk: pair open ${p.id}`);
-      return this.host.result(`DONE: ${symbol} PAIR OPEN`, [`short ${p.short.qty} @ ${p.short.entryPx.toPrecision(5)} ${p.short.label}`, `long ${p.long.qty} @ ${p.long.entryPx.toPrecision(5)} ${p.long.label}`, `basis ${basis >= 0 ? '+' : ''}${basis.toFixed(2)}% | fees ${usd(-(p.short.feeUsd + p.long.feeUsd))}`]);
+      return this.host.result(`DONE: ${symbol} PAIR OPEN`, [`short ${fmtQty(p.short.qty)} @ ${fmtPrice(p.short.entryPx)} ${p.short.label}`, `long ${fmtQty(p.long.qty)} @ ${fmtPrice(p.long.entryPx)} ${p.long.label}`, `basis ${basis >= 0 ? '+' : ''}${basis.toFixed(2)}% | fees ${usd(-(p.short.feeUsd + p.long.feeUsd))}`]);
     }
     if (r.unhedged) return this.host.result(`UNHEDGED: ${symbol}`, [r.error.slice(0, 80), 'close the open leg by hand'], 'attention');
     if (r.stage === 'leg2') return this.host.result('LEG 2 FAILED | LEG 1 UNWOUND', [r.error.slice(0, 80), 'you are flat on both venues']);

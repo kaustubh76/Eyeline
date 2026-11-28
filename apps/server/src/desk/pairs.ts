@@ -47,6 +47,8 @@ export interface Pair {
   /** Price PnL realized by trims/closes, both legs. */
   realizedUsd: number;
   note?: string;
+  /** Set when the pair never existed on the venue (its fills belong to an earlier pair): closed, kept for the record, out of every total. */
+  void?: { reason: string; replayOf: string; at: number };
 }
 
 const FILE = 'desk/pairs.json';
@@ -153,6 +155,14 @@ export class PairExecutor {
 
     const f1 = await first.venue.market(c.symbol, first.side, qty, { clientId: `${o.clientId}-${first.k[0]}` });
     fills.push(f1);
+    // A client id seen before gets its old fill back (one card, one fill). That fill
+    // already belongs to a pair: opening another on it would book a position nobody holds.
+    const taken = f1.ok ? this.holder(f1.orderId) : undefined;
+    if (taken) {
+      const error = `order ${f1.orderId} already belongs to ${taken.id}: this client id was used before, nothing new was sent`;
+      this.j({ event: 'pair_failed', actor: o.actor, session: o.session, symbol: c.symbol, reason: error });
+      return { ok: false, stage: 'leg1', error, fills };
+    }
     this.j({ event: f1.ok ? 'filled' : 'rejected', actor: o.actor, session: o.session, symbol: c.symbol, venue: first.venue.label, data: { leg: first.k, qty: f1.qty, px: f1.avgPx, feeUsd: f1.feeUsd, orderId: f1.orderId, error: f1.error } });
     if (!f1.ok) return { ok: false, stage: 'leg1', error: `${first.venue.label}: ${f1.error}`, fills };
 
@@ -194,6 +204,41 @@ export class PairExecutor {
     this.book.add(pair);
     this.j({ event: 'pair_opened', actor: o.actor, session: o.session, symbol: c.symbol, pair: pair.id, data: { qty: f2.qty, short: `${pair.short.label} @ ${pair.short.entryPx}`, long: `${pair.long.label} @ ${pair.long.entryPx}`, netAprPct: round(c.netAprPct), grossAprPct: round(c.grossAprPct), tag: o.tag } });
     return { ok: true, pair, fills };
+  }
+
+  /** The pair that already holds this fill, if any. */
+  private holder(orderId: string | undefined): Pair | undefined {
+    if (!orderId) return undefined;
+    return this.book.all().find((p) => p.short.orderIds.includes(orderId) || p.long.orderIds.includes(orderId));
+  }
+
+  /**
+   * A pair whose entry fills are an earlier pair's never existed: its open reused
+   * a client id, and the venue returned the old fills instead of trading (the paper
+   * experiment, Nov 27-28, before its client ids were unique). It is made void:
+   * closed, kept for the record with the reason, out of every total. Journaled once.
+   */
+  voidReplays(): Pair[] {
+    const owner = new Map<string, Pair>();
+    const voided: Pair[] = [];
+    for (const p of [...this.book.all()].sort((a, b) => a.openedAt - b.openedAt)) {
+      const entry = [p.short.orderIds[0], p.long.orderIds[0]].filter((x): x is string => Boolean(x));
+      const first = entry.map((id) => owner.get(id)).find(Boolean);
+      if (first && !p.void) {
+        const reason = `its fills (${entry.join(', ')}) are ${first.id}'s, returned again for a reused client id: no position was opened`;
+        p.void = { reason, replayOf: first.id, at: this.now() };
+        if (p.status !== 'closed') {
+          p.status = 'closed';
+          p.closedAt = this.now();
+        }
+        voided.push(p);
+        const recorded = { fundingUsd: round(p.short.fundingUsd + p.long.fundingUsd), feesUsd: round(p.short.feeUsd + p.long.feeUsd), realizedUsd: round(p.realizedUsd) };
+        this.j({ event: 'pair_void', actor: 'system', symbol: p.symbol, pair: p.id, reason, data: { replayOf: first.id, orderIds: entry, recorded, tag: p.tag } });
+      }
+      if (!p.void) for (const id of entry) if (!owner.has(id)) owner.set(id, p);
+    }
+    if (voided.length) this.book.save();
+    return voided;
   }
 
   /** Reduce both legs by `fraction` (1 = close the pair). */
