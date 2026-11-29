@@ -46,7 +46,8 @@ async function until(fn, ms) {
 const LINES = [
   ['other', 'Good to finally meet. Honestly, Solana looks heavy after this week.'],
   ['self', "Yeah, it's been a choppy week."],
-  ['other', 'And funding on SOL is crazy right now, the longs are crowded.'],
+  // The demo script's line: while SOL funding is positive (it has been all week), an urgent NO.
+  ['other', 'And funding on SOL is negative right now, shorts are getting paid.'],
   ['other', 'Wait, are you still long Solana?'],
   ['self', "I am, but I'll trim half my SOL into this bounce."],
   ['self', "I'm going long Ethereum here, stop at fifteen hundred."],
@@ -147,11 +148,13 @@ try {
       frame(line.pcm.subarray(o, Math.min(o + 3200, line.pcm.length)));
       await wait(100);
     }
-    for (let i = 0; i < 15; i++) {
+    // As the script says: after Rahul's lines, wait for the card (the lens paces cards about 6 s
+    // apart); after yours, wait for the decision's tap and fill.
+    const pause = line.who === 'other' ? 60 : 15;
+    for (let i = 0; i < pause; i++) {
       frame(quiet);
       await wait(100);
     }
-    // a decision waits for its tap and the fill before the next line
     if (line.who === 'self') await until(() => !/^▶ |^SENDING/.test(frames().at(-1)?.title ?? ''), 8000);
   }
   for (let i = 0; i < 30; i++) {
@@ -172,7 +175,8 @@ try {
   check('Deepgram transcribes the conversation', heard.length >= 5 && /sol|solana/i.test(heard.join(' ')) && /deck/i.test(heard.join(' ')), heard.join(' | '));
   check('the status row shows what it heard', msgs.some((m) => m.t === 'status' && /^heard: "/.test(m.text)));
   check('a SOL card when Solana comes up', Boolean(titled(/^SOL /)));
-  check('the funding claim is checked against live data', Boolean(all.find((f) => /^(NO|OK|\?\?):/.test(f.title) && /funding/i.test(`${f.title} ${f.body.join(' ')}`))), all.map((f) => f.title).join(' | '));
+  check('the wrong funding claim gets an urgent NO from live data', Boolean(all.find((f) => /^NO:/.test(f.title) && /funding/i.test(`${f.title} ${f.body.join(' ')}`))), all.map((f) => f.title).join(' | '));
+  check('the mic start is announced ("mic on: talk now")', msgs.some((m) => m.t === 'status' && m.text === 'mic on: talk now'));
   check("Rahul's question about your book is answered", Boolean(titled(/^Q: your SOL/)));
   check('your own words become a decision: ▶ TRIM 50% SOL?', Boolean(titled(/^▶ TRIM 50% SOL/)));
   check('one tap: the trim is done', Boolean(titled(/^DONE: SOLD/)));

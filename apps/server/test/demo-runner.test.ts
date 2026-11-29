@@ -2,7 +2,7 @@ import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { ScriptedStt } from '@eyeline/conversation-kit';
+import { ScriptedStt, type ToGlasses } from '@eyeline/conversation-kit';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { loadConfig } from '../src/config.js';
 import { runDemo, type DemoScript } from '../src/demo.js';
@@ -61,6 +61,23 @@ describe("a meeting in the server's own data folder", () => {
     } finally {
       s.store.remove('agenda.json');
     }
+  });
+});
+
+describe('a live conversation says when the mic really starts', () => {
+  it('the first real sound puts "mic on: talk now" on the status row, once; silence does not', async () => {
+    const msgs: ToGlasses[] = [];
+    const w = new Registry(s, 60_000).attach('mic-on', {}, (m) => msgs.push(m));
+    expect(await w.start({ scripted: new ScriptedStt(), clock: 'manual' })).toBe(true);
+    const said = () => msgs.filter((m) => m.t === 'status' && m.text === 'mic on: talk now').length;
+    w.pushAudio(new Uint8Array(3200), 'unknown');
+    expect(said()).toBe(0);
+    const sound = new Uint8Array(3200);
+    new DataView(sound.buffer).setInt16(100, 2000, true);
+    w.pushAudio(sound, 'unknown');
+    w.pushAudio(sound, 'unknown');
+    expect(said()).toBe(1);
+    await w.stop();
   });
 });
 

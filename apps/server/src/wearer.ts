@@ -153,6 +153,8 @@ export class Wearer {
   private audioCheck: ReturnType<typeof setTimeout> | null = null;
   /** Quiet speech is lifted before speech-to-text (a new one each conversation). */
   private lift = new SoftGain();
+  /** The first real sound of a live conversation has been announced ("mic on: talk now"). */
+  private soundHeard = false;
   lastRecap: Recap | null = null;
 
   constructor(
@@ -424,6 +426,7 @@ export class Wearer {
       this.log(`session started${demo ? ' (demo)' : ''} | ${exchange.venue}${voice ? ' | voice id on' : ''}`);
       this.audio = { ms: 0, peak: 0 };
       this.lift = new SoftGain();
+      this.soundHeard = false;
       if (!o.scripted) this.checkMicSoon();
       return true;
     });
@@ -447,7 +450,13 @@ export class Wearer {
     }
     if (this.pipeline) {
       this.audio.ms += (pcm.byteLength / 32_000) * 1000;
-      this.audio.peak = Math.max(this.audio.peak, pcmPeak(pcm));
+      const peak = pcmPeak(pcm);
+      this.audio.peak = Math.max(this.audio.peak, peak);
+      // The mic can take seconds to start: say when sound really arrives, so the first words aren't lost.
+      if (!this.soundHeard && peak > 16 && this.sess && !this.sess.demo) {
+        this.soundHeard = true;
+        this.toast('mic on: talk now', 2500);
+      }
       this.pipeline.push(this.lift.apply(pcm), role);
       return;
     }

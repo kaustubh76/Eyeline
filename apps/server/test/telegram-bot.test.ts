@@ -127,6 +127,30 @@ describe('TelegramBot: where it talks, and what it says when it cannot', () => {
     expect(logs).toEqual([`telegram: sendMessage refused its HTML (Telegram sendMessage: Bad Request: can't parse entities: Unsupported start tag "="); sent as plain text`]);
   });
 
+  it('a send the network drops is tried once more, and arrives once', async () => {
+    let n = 0;
+    const logs: string[] = [];
+    const fetchImpl = (async () => {
+      if (++n === 1) throw Object.assign(new Error('The operation was aborted due to timeout'), { name: 'TimeoutError' });
+      return new Response(JSON.stringify({ ok: true, result: { message_id: 9 } }), { status: 200 });
+    }) as typeof fetch;
+    const bot = new TelegramBot({ botToken: 'T', chatId: '1', store: store(), fetchImpl, log: (m) => logs.push(m), netRetryMs: 5 });
+    expect(await bot.send('the recap')).toBe(9);
+    expect(n).toBe(2);
+    expect(logs).toEqual(['telegram: sendMessage hit the network (The operation was aborted due to timeout); trying once more']);
+  });
+
+  it('a second network failure is reported, not retried again', async () => {
+    let n = 0;
+    const fetchImpl = (async () => {
+      n++;
+      throw new TypeError('fetch failed');
+    }) as typeof fetch;
+    const bot = new TelegramBot({ botToken: 'T', chatId: '1', store: store(), fetchImpl, netRetryMs: 5 });
+    await expect(bot.send('hi')).rejects.toThrow('fetch failed');
+    expect(n).toBe(2);
+  });
+
   it('any other failure is not retried as plain text', async () => {
     let n = 0;
     const fetchImpl = (async () => {

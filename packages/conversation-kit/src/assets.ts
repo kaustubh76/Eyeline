@@ -97,7 +97,7 @@ export function fromPerpSymbol(perp: string): string {
 }
 
 /** The words EYELINE's cues hinge on; misheard, they lose a card ("trim" -> "try"). */
-const STT_ACTION_TERMS = ['trim', 'take profit', 'stop loss', 'funding', 'shorts', 'longs', 'unlock', 'liquidation', 'leverage', 'perps', 'carry', 'hedge', 'unwind'];
+const STT_ACTION_TERMS = ['trim', 'take profit', 'stop loss', 'funding', 'shorts', 'longs', 'unlock', 'liquidation', 'leverage', 'perps', 'carry', 'hedge', 'unwind', 'position', 'desk', 'deck', 'EYELINE'];
 
 /**
  * Vocabulary to boost in speech-to-text (Deepgram keyterm prompting): the

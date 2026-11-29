@@ -343,7 +343,7 @@ describe('sttKeyterms', () => {
   it('boosts the people first, then action words and tickers, never the known mishearings', () => {
     const terms = sttKeyterms(['Rahul', 'rahul']);
     expect(terms[0]).toBe('Rahul');
-    for (const t of ['trim', 'stop loss', 'funding', 'SOL', 'ETH', 'BTC', 'HYPE', 'solana', 'bitcoin']) expect(terms).toContain(t);
+    for (const t of ['trim', 'stop loss', 'funding', 'position', 'desk', 'deck', 'EYELINE', 'SOL', 'ETH', 'BTC', 'HYPE', 'solana', 'bitcoin']) expect(terms).toContain(t);
     for (const t of ['soul', 'sole', 'hyp', 'OP', 'edh']) expect(terms).not.toContain(t);
     expect(new Set(terms.map((t) => t.toLowerCase())).size).toBe(terms.length);
     expect(terms.length).toBeLessThanOrEqual(90);

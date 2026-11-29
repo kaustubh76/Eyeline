@@ -105,6 +105,8 @@ export interface TelegramBotOptions {
   apiBase?: string;
   /** Wait after a failed poll (ms). */
   pollRetryMs?: number;
+  /** Wait before the one retry of a call the network dropped (ms). */
+  netRetryMs?: number;
 }
 
 /**
@@ -240,13 +242,25 @@ export class TelegramBot {
   }
 
   private async call<T>(method: string, body: unknown, timeoutMs = 15_000): Promise<T> {
+    let retried = false;
     for (let attempt = 0; ; attempt++) {
-      const res = await this.f(`${this.base}/bot${this.o.botToken}/${method}`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(body),
-        signal: AbortSignal.timeout(timeoutMs),
-      });
+      let res: Response;
+      try {
+        res = await this.f(`${this.base}/bot${this.o.botToken}/${method}`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(body),
+          signal: AbortSignal.timeout(timeoutMs),
+        });
+      } catch (e) {
+        // A network blip (timeout, reset) gets one more try, so a recap or a desk alert still
+        // arrives; the long poll has its own loop. Telegram's own refusals are answers, not blips.
+        if (method === 'getUpdates' || retried) throw e;
+        retried = true;
+        this.o.log?.(`telegram: ${method} hit the network (${((e as Error)?.message ?? String(e)).slice(0, 80)}); trying once more`);
+        await sleep(this.o.netRetryMs ?? 2000);
+        continue;
+      }
       const j = (await res.json()) as { ok: boolean; result: T; description?: string; parameters?: { retry_after?: number } };
       if (j.ok) return j.result;
       if (res.status === 429 && attempt < 2) {
