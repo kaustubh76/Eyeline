@@ -28,7 +28,7 @@ The jury scores usefulness (30%), read & write (25%), execution (20%), display/v
 | 1:10–1:45 | Menu → **Desk demo**. The scripted shock hits the pair you just opened. `▶ SOL SHORT LEG 7% FROM LIQ` interrupts · `Deribit testnet \| liq … \| mark …` · `DEMO PRICE \| HL testnet leg +$48, safe`. **Tap** `trim both 25%`, then `DONE: TRIMMED BOTH 25%` · `hedge intact` | "This is the moment that costs money: one leg about to be liquidated while its hedge is fine. Margin is siloed per exchange, so single-venue tools can't see it. One tap trims both legs together." |
 | 1:45–2:15 | The journal card follows on the lens: today's entries, how many are pinned, the wallet `0xc05A…F005`. **Tap**: `PINNING ON BASE`, then `PINNED ON BASE: BLOCK n` about 10 s later. Then Telegram desktop: the alert that arrived during the shock, `/desk` (pairs, funding, fees, net, distance to liquidation), `/journal` (the CSV and its pin) and `/proof` | "Every offer, tap, fill and alert goes into a hash-chained journal, and one more tap pins it on Base with EYELINE's Coinbase wallet. Away from the glasses, Telegram tells me; it never trades. Rewrite one line, or the whole day, and the proof fails." |
 | 2:15–2:40 | `docs/BUSINESS.md` section 7: the live paper desk's rule and its numbers, then `/pilot` → the Stars subscription sheet | "The engine has run a paper desk on live data since Thursday, under a fixed rule, reported whatever the result. That night it lived this exact moment: the guard went urgent, nobody was there to tap, and the Bybit leg was liquidated while its hedge was fine. The pilot is five dollars a month, paid in Telegram." |
-| 2:40–3:00 | Split: the safety list, `npm test` (338), `npm run e2e:desk` (17/17) | "Testnet or paper only, enforced in code. Both legs or none. Money moves only on a tap of the exact card you saw." |
+| 2:40–3:00 | Split: the safety list, `npm test` (362), `npm run e2e:desk` (17/17) | "Testnet or paper only, enforced in code. Both legs or none. Money moves only on a tap of the exact card you saw." |
 
 ### If the real testnet legs aren't set up
 
@@ -57,5 +57,14 @@ Menu → **Cafe demo**. It shows:
 4. "I'll trim half my SOL", which becomes `▶ TRIM 50% SOL?`; tap, and `DONE`
 5. the recap
 6. the follow-up DM, sent as you on Telegram
+
+**To make the ETH long a real swap**, before recording:
+
+```bash
+npm run testnet:seed reset
+COINBASE_TRADING=1 DEMO_EXCHANGE=live npm run dev:server
+```
+
+The café demo's ETH long ("I'm going long ETH here, stop at …") is then a real Base Sepolia swap from the Coinbase trading wallet: the lens shows `$5 Coinbase wallet | stop …`, then `swap | Coinbase wallet | stop …`, then the tx on the DONE card (`Coinbase wallet | tx 0x…`, `stop … set | EYELINE watches it`), and the recap carries the basescan link. The wallet holds 65.68 test USDC and 0.075 ETH for gas (Nov 28), enough for about 13 demo buys at $5. If `npm run trader:status` says the pool is off the market, run `npm run trader:align` first: ETH taps are refused until then.
 
 `npm run e2e:sim` drives it automatically.

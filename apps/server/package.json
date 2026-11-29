@@ -17,7 +17,8 @@
     "journal:verify": "tsx --env-file-if-exists=../../.env src/journal-verify.ts",
     "wallet:setup": "tsx --env-file-if-exists=../../.env src/anchor-cli.ts setup",
     "journal:anchor": "tsx --env-file-if-exists=../../.env src/anchor-cli.ts anchor",
-    "journal:proof": "tsx --env-file-if-exists=../../.env src/anchor-cli.ts proof"
+    "journal:proof": "tsx --env-file-if-exists=../../.env src/anchor-cli.ts proof",
+    "trader": "tsx --env-file-if-exists=../../.env src/trader-cli.ts"
   },
   "dependencies": {
     "@coinbase/cdp-sdk": "^1.62.0",

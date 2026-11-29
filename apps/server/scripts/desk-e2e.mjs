@@ -47,6 +47,7 @@ const coinbase = {
   COINBASE_API_KEY_ID: '',
   COINBASE_API_SECRET: '',
   COINBASE_API_KEY: '',
+  COINBASE_TRADING: '',
   DEMO_CDP_API_KEY_ID: '',
 };
 const pinning = Boolean(coinbase.CDP_API_KEY_ID && coinbase.CDP_API_KEY_SECRET && coinbase.CDP_WALLET_SECRET);

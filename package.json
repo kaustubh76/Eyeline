@@ -31,7 +31,10 @@
     "e2e:desk": "node apps/server/scripts/desk-e2e.mjs",
     "wallet:setup": "npm run wallet:setup -w @eyeline/server --",
     "journal:anchor": "npm run journal:anchor -w @eyeline/server --",
-    "journal:proof": "npm run journal:proof -w @eyeline/server --"
+    "journal:proof": "npm run journal:proof -w @eyeline/server --",
+    "trader:setup": "npm run trader -w @eyeline/server -- setup",
+    "trader:status": "npm run trader -w @eyeline/server -- status",
+    "trader:align": "npm run trader -w @eyeline/server -- align"
   },
   "engines": {
     "node": ">=20.17"

@@ -39,6 +39,7 @@ Crypto professionals who hedge or run carry across exchanges: small desks, fund 
   - trims both legs together, so the hedge stays a hedge
   - or unwinds both
   - Real legs go to the Hyperliquid testnet (API wallet) and the Deribit testnet; other venues trade on paper twins filling against their live books.
+  - With `COINBASE_TRADING=1`, an ETH tap is a real Uniswap swap on Base Sepolia from EYELINE's Coinbase trading wallet, with the tx on the DONE card and the basescan link in the recap; every other coin trades as before.
 - **In the room:** the copilot listens (local Whisper or Deepgram). **Our own voice separation** tells your words from theirs: a local speaker model scores speech against a voiceprint taught once on the lens, and voice can only ever remove a trade card, never add one.
   - Your position appears when a coin comes up.
   - "Funding on SOL is crazy" is checked against every live venue, naming them.
@@ -60,6 +61,7 @@ Crypto professionals who hedge or run carry across exchanges: small desks, fund 
 ## Why it is safe
 
 - **Testnet or paper only**, enforced in code: every client refuses any host but its testnet, and API wallets and keys can't withdraw. A Hyperliquid mainnet API wallet is only read: taps fill on paper against the live mainnet book, and a test fails on any mainnet request but a read.
+- **The Coinbase trading wallet:** ETH taps can execute as real Base Sepolia (testnet) swaps from a separate Coinbase server wallet, `eyeline-trader` [`0xda00…696c`](https://sepolia.basescan.org/address/0xda00a36db347a2d3d4698D8ee48e5caCD1bD696c), only with `COINBASE_TRADING=1`. A Coinbase policy lets it call only the Uniswap router, approve that router on test USDC/WETH, wrap at most 0.05 test ETH, and sign nothing. Coinbase's rules can't see the swap's recipient inside the router's struct, so EYELINE's code always pays the wallet itself, and a test fails if it doesn't. Testnet pools aren't arbitraged: a swap more than 5% from the live price is refused, and `npm run trader:align` moves the pool back with one swap of the wallet's own test funds (done once, on Nov 28: 2,138 → 1,649, market 1,647). Buys are capped at $5 (`COINBASE_MAX_USD`); Base has no stop orders, so the server watches the stop every minute and sells when the market crosses it (while the server runs). The journal's wallet and the demo wallet never trade.
 - **Both legs or none:** the second leg fails, so the first is unwound; the unwind fails too, so `UNHEDGED` goes to the lens and Telegram, never silently.
 - **The guard never trades by itself. Telegram never trades.** A tap executes only the exact card (id + revision) the wearer saw for ≥ 400 ms, with a 1.2 s cancel window. Legs are capped at $500 each.
 - **No verdicts from synthetic or stale data.**
@@ -70,7 +72,7 @@ Crypto professionals who hedge or run carry across exchanges: small desks, fund 
 
 TypeScript monorepo: G2 plugin (Even Hub SDK 0.0.16), Node server, MIT-licensed `@eyeline/conversation-kit`.
 
-- **338 unit tests** (kit 98, glasses 15, server 225):
+- **362 unit tests** (kit 98, glasses 15, server 249):
   - Hyperliquid's official signing vectors
   - the carry math across 1 h, 4 h, 8 h and continuous funding
   - both-legs-or-none with refusing venues
