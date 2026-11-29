@@ -212,7 +212,7 @@ flowchart LR
 npm test          # 408 unit tests: kit 108, glasses 17, server 283 (incl. Hyperliquid's official signing vectors, the pre-trade rule check, the proof that HL paper only ever reads mainnet, the swap wallet paying only itself, the voice truth table, the carry math, both-legs-or-none, and journal tamper checks)
 npm run typecheck
 npm run e2e       # 19 checks over the real WebSocket protocol, incl. the rule line on every decision, a double tap that cancels inside the window, and a socket killed mid-conversation and resumed
-npm run e2e:desk  # 18 checks: Desk demo over the WebSocket on live books - two-leg decision, fills, guard, trim both, journal verifies, then pinned on Base Sepolia and checked by journal:proof
+npm run e2e:desk  # 17 checks, 18 when a live carry clears the bar (its card is checked too): Desk demo over the WebSocket on live books - two-leg decision, fills, guard, trim both, journal verifies, then pinned on Base Sepolia and checked by journal:proof
 node apps/glasses/scripts/sim-desk.mjs --lens-dir docs/lens   # 10 checks: the Desk demo on the real glasses runtime, with real taps, ending with the journal pinned
 npm run journal:verify     # the decision journal's hash chain, day by day
 npm run journal:proof      # every anchor on Base Sepolia vs the journal: a rewritten day fails even with a consistent new chain

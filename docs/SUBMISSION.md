@@ -84,7 +84,7 @@ TypeScript monorepo: G2 plugin (Even Hub SDK 0.0.16), Node server, MIT-licensed 
   - the voice truth table
   - the pre-trade rule check and one action at a time
 - **19-check end-to-end** over the real WebSocket, including the rule line on every decision, a double tap that cancels inside the window, and a dropped connection resumed mid-conversation.
-- **18-check Desk end-to-end** on live order books: decision, both fills, guard, trim both, the journal verifying, and it ends with the journal pinned on Base Sepolia (by a separate demo wallet) and checked by `journal:proof`.
+- **17-check Desk end-to-end** (18 when a live carry clears the bar, and its card is checked too) on live order books: decision, both fills, guard, trim both, the journal verifying, and it ends with the journal pinned on Base Sepolia (by a separate demo wallet) and checked by `journal:proof`.
 - **Runs on the real glasses runtime in the Even Hub simulator**, with real taps: 11 checks for the café meeting, 10 for the Desk demo through the journal pin.
 - **A reproducible voice-separation evaluation** (`docs/VOICE.md`).
 
@@ -98,7 +98,7 @@ TypeScript monorepo: G2 plugin (Even Hub SDK 0.0.16), Node server, MIT-licensed 
 | Binance testnet only | HL paper on the live mainnet book, the Coinbase wallet (Base Sepolia swaps), and the Hyperliquid, Bybit, Binance and Deribit testnets | Bybit refuses this account's orders (10024) and binance.com is unreachable here; every venue sits behind one interface |
 | Claude gist via OpenRouter | a deterministic gist | no model in the loop, no key needed |
 | Tracks 03 + 04, $15 and $99 plans | Tracks 03 + 01 and Best Telegram integration, the $5 pilot | chosen during the build week |
-| One verify script | `npm run e2e` (19 checks), `npm run e2e:sim` (11), `npm run e2e:desk` (18) | each runs on the real protocol or the real glasses runtime |
+| One verify script | `npm run e2e` (19 checks), `npm run e2e:sim` (11), `npm run e2e:desk` (17–18) | each runs on the real protocol or the real glasses runtime |
 
 ## What existed before Nov 23
 
