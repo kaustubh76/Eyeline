@@ -101,9 +101,11 @@ The rule itself did not change, and nothing was rewritten: the journal is append
 | Nov 27 07:10 | 3 opened, 2 closed by the rule: SKHYNIX on its flip (−$10.12) and EVAA's leftover Binance short (−$79.56). CC open. The two free slots refill at the rule's next 30-min check | −$15.07 | −$4.62 | −$70.96 | **−$90.66** | verifies |
 | Nov 27 11:15 | 7 opened, 4 closed by the rule. JUP and WLFI opened at 07:22 and closed on flips at 08:01, 39 min in (−$6.24 together). NEAR and TRUMP took the free slots. CC, NEAR and TRUMP are open | −$14.92 | −$10.62 | −$74.18 | **−$99.72** | verifies |
 | Nov 28 08:16 | 9 opened, 9 closed by the rule, plus the 2 void pairs, not counted. Since 11:15, CC, NEAR, TRUMP, WLD and XPL closed on flips. None open; the rule refills at its next 30-min check | −$14.05 | −$17.52 | −$77.07 | **−$108.65** | verifies |
-| _final row at submission, from `npm run desk:run -- --status`_ | | | | | | |
+| Nov 29 04:30 | 18 opened, 17 closed by the rule, plus the 2 void pairs, not counted. Since Nov 28 08:16: 9 opened, 8 closed on flips after 0.5 to 5.6 h, none liquidated. TRUMP is open (since Nov 28 22:05) | −$10.47 | −$34.44 | −$89.63 | **−$134.58** | verifies |
 
-**What day one shows:**
+The desk keeps running after this row; `npm run desk:run -- --status` prints the live total.
+
+**What three days show:**
 1. **The carry itself was not where the money went.** It went in the exact moment EYELINE is built for: one leg liquidated while its hedge was fine, minutes after the guard went urgent, with nobody there to tap.
 2. **A single reading right after a settlement is noise.** JUP and WLFI closed on one reading taken 77 s after Bybit's 08:00 settlement on Nov 27:
    - Bybit's predicted rate swung to −0.040%/4h on JUP and −0.023%/4h on WLFI, a carry of −57% and −23% APR.
@@ -112,6 +114,9 @@ The rule itself did not change, and nothing was rewritten: the journal is append
    - CC's flip right after the 08:00 settlement on Nov 26 (−89%) had the same pattern. SKHYNIX's flip was real: two Binance settlements then cost its short $19.16.
    - Day two again: four of the five later flip closes came within 100 s after a top-of-hour settlement (NEAR 15:00:39, TRUMP 16:01:40, WLD 05:00:44, XPL 08:00:17).
    - The product's flip card should wait for a second reading outside the settlement minute. The experiment keeps its rule as written.
+3. **Short holds pay fees, not carry.** Since Nov 28 08:16 the rule opened 9 pairs. The 8 that closed lasted 0.5 to 5.6 h, every one ended by a flip, and the 9 together booked +$3.58 of funding against −$16.92 of fees.
+   - The two biggest carries it opened, XMR at 377% and 1,259% net APR, flipped after 37 min and 1.9 h. A predicted rate that size is a swing, not a carry.
+   - Six of the eight closes again came within 4 min after a top-of-hour settlement (XMR 12:00:15, XMR 13:00:17, ADA 16:02:12, TRUMP 20:02:32, WLFI and LIT 00:03:54).
 
 **Survey** ([SURVEY.md](SURVEY.md)): 5 questions to crypto contacts, ending with the pilot ask. Only real answers appear here.
 
