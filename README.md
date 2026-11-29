@@ -147,7 +147,7 @@ Everything is optional; anything not configured is skipped cleanly and the lens 
 | **Deribit testnet** (Coinbase's derivatives venue) | real desk legs on linear USDC perpetuals | `DERIBIT_TESTNET_CLIENT_ID/SECRET` (test.deribit.com → API) |
 | **Coinbase wallet** (CDP, Base Sepolia testnet) | pins the decision journal's head hashes on chain every 15 min when it changed (stretched if needed to stay inside Coinbase's free tier), so the record is dated, not only chained; `npm run journal:proof` checks every anchor with no keys; a Coinbase policy locks the wallet to anchors | `COINBASE_API_KEY_ID/SECRET` (IPv4 allowlist, if set), `CDP_WALLET_SECRET`, then `npm run wallet:setup` and `npm run journal:anchor -- --watch` |
 | **Coinbase trading wallet** (CDP, Base Sepolia testnet) | ETH taps become real Uniswap v3 swaps (0.01% WETH/USDC pool) from a wallet of its own, `eyeline-trader`; the tx is on the DONE card and in the recap | `COINBASE_TRADING=1`, `COINBASE_MAX_USD` (5), the same `COINBASE_*` keys; `npm run trader:setup` once, `npm run trader:status` (read-only), `npm run trader:align` |
-| **Telegram bot** | recaps with a one-tap follow-up button plus ✅ Follow-ups done and 🔕 Skip 24h check, `/book`, `/brief`, `/recap`, `/last`, `/note`, `/notes`, `/mute`, `/forget`, `/help` (all in Telegram's command menu), the 24 h nudge; desk alerts, `/desk`, `/carry`, `/journal` (CSV and its Base pin), `/proof` (checks the newest anchor on chain), `/pilot` (30-day Stars subscription) | `TELEGRAM_BOT_TOKEN` (send `/start` once); `PILOT_STARS` (250) |
+| **Telegram bot** | recaps with a one-tap follow-up button plus ✅ Follow-ups done and 🔕 Skip 24h check, `/book`, `/brief`, `/recap`, `/last`, `/note`, `/notes`, `/mute`, `/forget`, `/help` (all in Telegram's command menu), the 24 h nudge; desk alerts, `/desk`, `/carry`, `/journal` (CSV and its Base pin), `/proof` (checks the newest anchor on chain), `/pilot` (30-day Stars subscription) | `TELEGRAM_BOT_TOKEN` (send `/start` once; the bot answers while `npm run dev:server` runs, and what you send while it is down is answered when it starts, kept by Telegram for 24 h); `PILOT_STARS` (250) |
 | **Telegram account** (MTProto) | messages from chats you pick on the lens; replies and the follow-up DM sent as you | `TELEGRAM_API_ID/HASH`, `npm run telegram:login`, `TELEGRAM_WATCH` |
 | **Local Whisper** (default) · Deepgram · OpenAI | speech-to-text | nothing · `DEEPGRAM_API_KEY` · `OPENAI_API_KEY` |
 | **Voice separation** (local speaker model) | tells your voice from theirs once you taught it (menu > **My voice**, 3 lines read aloud) | nothing (`VOICE_ID=0` turns it off) |
@@ -209,10 +209,11 @@ flowchart LR
 ## Verify
 
 ```bash
-npm test          # 408 unit tests: kit 108, glasses 17, server 283 (incl. Hyperliquid's official signing vectors, the pre-trade rule check, the proof that HL paper only ever reads mainnet, the swap wallet paying only itself, the voice truth table, the carry math, both-legs-or-none, and journal tamper checks)
+npm test          # 419 unit tests: kit 108, glasses 17, server 294 (incl. Hyperliquid's official signing vectors, the pre-trade rule check, the proof that HL paper only ever reads mainnet, the swap wallet paying only itself, the voice truth table, the carry math, both-legs-or-none, and journal tamper checks)
 npm run typecheck
 npm run e2e       # 19 checks over the real WebSocket protocol, incl. the rule line on every decision, a double tap that cancels inside the window, and a socket killed mid-conversation and resumed
 npm run e2e:desk  # 17 checks, 18 when a live carry clears the bar (its card is checked too): Desk demo over the WebSocket on live books - two-leg decision, fills, guard, trim both, journal verifies, then pinned on Base Sepolia and checked by journal:proof
+npm run e2e:telegram  # 30 checks: the Telegram bot simulated end to end (a Bot API double on 127.0.0.1 and the real server): every command, notes reaching the lens, the recap's two buttons and the 24 h message, the owner lock, valid HTML on every reply
 node apps/glasses/scripts/sim-desk.mjs --lens-dir docs/lens   # 10 checks: the Desk demo on the real glasses runtime, with real taps, ending with the journal pinned
 npm run journal:verify     # the decision journal's hash chain, day by day
 npm run journal:proof      # every anchor on Base Sepolia vs the journal: a rewritten day fails even with a consistent new chain
@@ -237,7 +238,7 @@ Full case, sources and hard questions: **[docs/BUSINESS.md](docs/BUSINESS.md)**.
 - **Who pays:** crypto professionals who hedge or run carry across exchanges and spend their days in meetings: small desks, fund PMs, treasuries, active traders. Screen-only carry scanners already charge $99–$795 a month.
 - **Price:** a **$5/month pilot**, bought inside Telegram as a 30-day Stars subscription (`/pilot`). It tests willingness to pay, and every purchase is counted in-product.
 - **The line that scales:** exchange broker and builder rebates on every leg. OKX's AI Builder program advertises 35–50%, and Hyperliquid builder codes have paid apps tens of millions. A pair is 4+ fills over its life, so at $1,000/leg rebates already pass the pilot fee. Revenue follows notional, not seats.
-- **Proof, not projections:** a live paper desk run by a fixed rule, journaled and hash-verifiable; a demand survey ([docs/SURVEY.md](docs/SURVEY.md)) reported with real answers only.
+- **Proof, not projections:** a live paper desk run by a fixed rule, journaled and hash-verifiable.
 
 ## What existed before Nov 23
 

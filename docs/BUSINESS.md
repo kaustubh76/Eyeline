@@ -119,7 +119,7 @@ The desk keeps running after this row; `npm run desk:run -- --status` prints the
    - The two biggest carries it opened, XMR at 377% and 1,259% net APR, flipped after 37 min and 1.9 h. A predicted rate that size is a swing, not a carry.
    - Six of the eight closes again came within 4 min after a top-of-hour settlement (XMR 12:00:15, XMR 13:00:17, ADA 16:02:12, TRUMP 20:02:32, WLFI and LIT 00:03:54).
 
-**Survey** ([SURVEY.md](SURVEY.md)): 5 questions to crypto contacts, ending with the pilot ask. Only real answers appear here.
+**Survey** ([SURVEY.md](SURVEY.md)): written, not sent yet: 5 questions for crypto contacts, ending with the pilot ask. No answers are reported here; only real answers ever will be.
 
 **Pilot sign-ups:** counted by the bot (`/pilot` payments are stored in `.data/pilot.json`).
 
