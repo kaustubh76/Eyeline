@@ -92,7 +92,7 @@ The G2 app is the display and the input. Everything else runs on your own EYELIN
 | Exchanges | Public APIs of Binance, Bybit, OKX, Hyperliquid and Deribit; the Hyperliquid testnet (our EIP-712 signing, checked against Hyperliquid's official vectors; `@noble/*`, `@msgpack/msgpack`); the Deribit testnet |
 | Coinbase | CDP Server Wallet v2 (`@coinbase/cdp-sdk`) on Base Sepolia: one wallet pins the journal, one turns ETH taps into Uniswap v3 swaps (`COINBASE_TRADING=1`), each locked by a Coinbase policy |
 | Telegram | Bot API (command menu, inline buttons, Stars invoices); MTProto through GramJS for your own chats |
-| Tests | Vitest (436 unit tests), end-to-end scripts over the real WebSocket and a local Telegram Bot API double, and the Even Hub simulator driven with real taps |
+| Tests | Vitest (439 unit tests), end-to-end scripts over the real WebSocket and a local Telegram Bot API double, and the Even Hub simulator driven with real taps |
 | Open source | `@eyeline/conversation-kit` (MIT): speech-to-text adapters, voice separation, detection, the calm card engine and G2 text layout |
 
 **No LLM anywhere:** everything that decides is deterministic, runs without keys and is covered by tests.
@@ -138,8 +138,8 @@ The G2 app is the display and the input. Everything else runs on your own EYELIN
 |---|---|
 | Usefulness on G2 · 30% | The leg guard: the costly moment away from a screen, which our own desk lived |
 | Read and write · 25% | One tap, both legs on two venues; a sentence becomes a framed decision |
-| Technical execution · 20% | 436 unit tests; e2e 19 checks, Telegram e2e 30, Desk e2e 17 on live books, simulator 11 + 10 |
-| UX for display and voice · 15% | Three lines at 530 px, one card at a time; *their* "trim half" never becomes your trade; a spoken café meeting checked through real Deepgram (`e2e:voice`) |
+| Technical execution · 20% | 439 unit tests; e2e 19 checks, Telegram e2e 30, Desk e2e 17 on live books, simulator 11 + 10 |
+| UX for display and voice · 15% | Three lines at 530 px, one card at a time; *their* "trim half" never becomes your trade; a spoken café meeting passes 12 checks through the real Deepgram (`e2e:voice`) |
 | Business potential and safety · 10% | The Stars pilot and rebates; testnet or paper, enforced in code; an on-chain journal |
 
 ### Feature requests
@@ -160,12 +160,12 @@ The G2 app is the display and the input. Everything else runs on your own EYELIN
 | Binance testnet only | HL paper on the live mainnet book, Coinbase swaps on Base Sepolia, and four testnets | Bybit refuses this account (10024); binance.com is unreachable here |
 | A Claude gist via OpenRouter | A deterministic gist | No model, no key |
 | Tracks 03 + 04, $15 and $99 plans | Tracks 03 + 01 + Best Telegram, the $5 pilot | Chosen during the week |
-| One verify script | `e2e` (19 checks), `e2e:telegram` (30), `e2e:sim` (11), `e2e:desk` (17–18), and opt-in `e2e:voice` (11, real Deepgram, needs a key) | The real protocol, the real bot, real speech and the real glasses runtime |
+| One verify script | `e2e` (19 checks), `e2e:telegram` (30), `e2e:sim` (11), `e2e:desk` (17–18), and opt-in `e2e:voice` (12, through the real Deepgram; needs a key) | The real protocol, the real bot, real speech and the real glasses runtime |
 
 ## Try and verify
 
 ```bash
-npm install && npm test   # 436 unit tests
+npm install && npm test   # 439 unit tests
 npm run demo              # a meeting through the real pipeline, frame by frame (no keys)
 npm run desk              # the live funding board across 5 venues (no keys)
 npm run journal:proof     # every pin on Base Sepolia against the journal (no keys)
