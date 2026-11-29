@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512">
+  <title>EYELINE</title>
+  <defs><radialGradient id="bg" gradientUnits="userSpaceOnUse" cx="256" cy="256" r="330"><stop offset="0" stop-color="#0b2611"/><stop offset="1" stop-color="#020702"/></radialGradient><filter id="glow" x="-30%" y="-30%" width="160%" height="160%"><feGaussianBlur stdDeviation="9"/></filter></defs>
+  <rect width="512" height="512" rx="112" fill="url(#bg)"/>
+  <g filter="url(#glow)" opacity="0.55">
+    <g fill="none" stroke="#00ff00" stroke-width="26" stroke-linecap="round"><path d="M104 256C176 136 336 136 408 256"/><path d="M104 256C176 376 336 376 408 256"/></g>
+    <circle cx="256" cy="256" r="46" fill="#00ff00"/>
+  </g>
+  <g stroke="#00ff00" stroke-opacity="0.45" stroke-width="10" stroke-linecap="round">
+    <line x1="52" y1="256" x2="190" y2="256"/><line x1="322" y1="256" x2="460" y2="256"/>
+  </g>
+  <g fill="none" stroke="#00ff00" stroke-width="26" stroke-linecap="round" stroke-linejoin="round"><path d="M104 256C176 136 336 136 408 256"/><path d="M104 256C176 376 336 376 408 256"/></g>
+  <circle cx="256" cy="256" r="46" fill="#00ff00"/>
+</svg>

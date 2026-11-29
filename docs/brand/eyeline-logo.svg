@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1106" height="300" viewBox="0 0 1106 300">
+  <title>EYELINE</title>
+  <defs><radialGradient id="bg" gradientUnits="userSpaceOnUse" cx="213.57999999999998" cy="150" r="685.72"><stop offset="0" stop-color="#0b2611"/><stop offset="1" stop-color="#020702"/></radialGradient><filter id="glow" x="-30%" y="-30%" width="160%" height="160%"><feGaussianBlur stdDeviation="9"/></filter><filter id="wglow" x="-30%" y="-30%" width="160%" height="160%"><feGaussianBlur stdDeviation="6"/></filter></defs>
+  <rect width="1106" height="300" rx="64" fill="url(#bg)"/>
+  <g transform="translate(54.86 -8.72) scale(0.62)">
+  <g filter="url(#glow)" opacity="0.55">
+    <g fill="none" stroke="#00ff00" stroke-width="26" stroke-linecap="round"><path d="M104 256C176 136 336 136 408 256"/><path d="M104 256C176 376 336 376 408 256"/></g>
+    <circle cx="256" cy="256" r="46" fill="#00ff00"/>
+  </g>
+  <g stroke="#00ff00" stroke-opacity="0.45" stroke-width="10" stroke-linecap="round">
+    <line x1="52" y1="256" x2="190" y2="256"/><line x1="322" y1="256" x2="460" y2="256"/>
+  </g>
+  <g fill="none" stroke="#00ff00" stroke-width="26" stroke-linecap="round" stroke-linejoin="round"><path d="M104 256C176 136 336 136 408 256"/><path d="M104 256C176 376 336 376 408 256"/></g>
+  <circle cx="256" cy="256" r="46" fill="#00ff00"/>
+  </g>
+  <g filter="url(#wglow)" opacity="0.5"><path d="M473.16 102H409.16V198H473.16M409.16 150H461.16M507.16 102L545.1600000000001 150L583.1600000000001 102M545.1600000000001 150V198M681.1600000000001 102H617.1600000000001V198H681.1600000000001M617.1600000000001 150H669.1600000000001" fill="none" stroke="#00ff00" stroke-opacity="1" stroke-width="16" stroke-linecap="round" stroke-linejoin="round"/></g>
+  <path d="M473.16 102H409.16V198H473.16M409.16 150H461.16M507.16 102L545.1600000000001 150L583.1600000000001 102M545.1600000000001 150V198M681.1600000000001 102H617.1600000000001V198H681.1600000000001M617.1600000000001 150H669.1600000000001" fill="none" stroke="#00ff00" stroke-opacity="1" stroke-width="16" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M715.1600000000001 102V198H775.1600000000001M809.1600000000001 102V198M843.1600000000001 198V102L915.1600000000001 198V102M1013.1600000000001 102H949.1600000000001V198H1013.1600000000001M949.1600000000001 150H1001.1600000000001" fill="none" stroke="#00ff00" stroke-opacity="0.62" stroke-width="16" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>
