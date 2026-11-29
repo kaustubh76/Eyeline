@@ -241,7 +241,7 @@ Full case, sources and hard questions: **[docs/BUSINESS.md](docs/BUSINESS.md)**.
 
 ## What existed before Nov 23
 
-Nothing in this repository: all code was written during the build week. It uses open-source libraries (`ws`, `vite`, `vitest`, `tsx`, `telegram`/GramJS, `@huggingface/transformers`, `@noble/curves`, `@noble/hashes`, `@msgpack/msgpack`) and Even Realities' packages (`@evenrealities/even_hub_sdk`, `@evenrealities/pretext`, `evenhub-cli`, `evenhub-simulator`). Models, downloaded on first use: Whisper base.en and WeSpeaker ResNet34 (pyannote, `onnx-community/wespeaker-voxceleb-resnet34-LM`, CC-BY-4.0).
+Nothing in this repository: all code was written during the build week. It uses open-source libraries (`ws`, `vite`, `vitest`, `tsx`, `typescript`, `@types/node`, `@types/ws`, `telegram`/GramJS, `@huggingface/transformers`, `@noble/curves`, `@noble/hashes`, `@msgpack/msgpack`), Coinbase's `@coinbase/cdp-sdk` (the server wallets that pin the journal and make the Base Sepolia swaps), and Even Realities' packages (`@evenrealities/even_hub_sdk`, `@evenrealities/pretext`, `evenhub-cli`, `evenhub-simulator`). Tools and services, all existing and third-party: `cloudflared` (`npm run tunnel`), the exchanges' public APIs and testnets, Uniswap v3's deployed contracts on Base Sepolia (SwapRouter02, QuoterV2, the WETH/USDC 0.01% pool), and Telegram's Bot API and MTProto. Models, downloaded on first use: Whisper base.en and WeSpeaker ResNet34 (pyannote, `onnx-community/wespeaker-voxceleb-resnet34-LM`, CC-BY-4.0).
 
 ## Feature requests for the platforms we used
 
