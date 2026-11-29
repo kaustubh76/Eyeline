@@ -144,7 +144,8 @@ export async function buildServices(config: Config, rootDir: string, log: (m: st
     config.google.clientId && config.google.clientSecret && config.google.refreshToken
       ? new GoogleWorkspace({ clientId: config.google.clientId, clientSecret: config.google.clientSecret, refreshToken: config.google.refreshToken })
       : null;
-  const agenda = new AgendaChain([...(google ? [google] : []), new LocalAgenda(join(dataDir, 'agenda.json'))]);
+  // A meeting for this server only (<DATA_DIR>/agenda.json, e.g. a demo's) comes before the shared data/agenda.json.
+  const agenda = new AgendaChain([...(google ? [google] : []), new LocalAgenda(store.path('agenda.json')), new LocalAgenda(join(dataDir, 'agenda.json'))]);
 
   if (process.env['TELEGRAM_API_BASE'] && !config.telegram.apiBase) log('telegram: TELEGRAM_API_BASE ignored (only a Bot API double on this machine is allowed)');
   const bot = config.telegram.botToken ? new TelegramBot({ botToken: config.telegram.botToken, chatId: config.telegram.chatId, store, log, apiBase: config.telegram.apiBase }) : null;

@@ -17,7 +17,8 @@ export type Venue = 'binance' | 'bybit' | 'hyperliquid' | 'spot';
 
 export const ASSETS: AssetDef[] = [
   { symbol: 'BTC', aliases: ['bitcoin', 'btc', 'bit coin'] },
-  { symbol: 'ETH', aliases: ['ethereum', 'eth', 'ether'] },
+  // Deepgram has heard a spoken "ETH" as 'EDH'; like 'sole' for SOL, it only counts next to trading words
+  { symbol: 'ETH', aliases: ['ethereum', 'eth', 'ether'], ambiguous: ['edh'] },
   // speech-to-text often hears SOL as 'sole'/'soul'; they only count next to trading words
   { symbol: 'SOL', aliases: ['solana', 'sol'], ambiguous: ['sole', 'soul'] },
   { symbol: 'BNB', aliases: ['bnb', 'binance coin'] },

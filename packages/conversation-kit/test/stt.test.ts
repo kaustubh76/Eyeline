@@ -344,7 +344,7 @@ describe('sttKeyterms', () => {
     const terms = sttKeyterms(['Rahul', 'rahul']);
     expect(terms[0]).toBe('Rahul');
     for (const t of ['trim', 'stop loss', 'funding', 'SOL', 'ETH', 'BTC', 'HYPE', 'solana', 'bitcoin']) expect(terms).toContain(t);
-    for (const t of ['soul', 'sole', 'hyp', 'OP']) expect(terms).not.toContain(t);
+    for (const t of ['soul', 'sole', 'hyp', 'OP', 'edh']) expect(terms).not.toContain(t);
     expect(new Set(terms.map((t) => t.toLowerCase())).size).toBe(terms.length);
     expect(terms.length).toBeLessThanOrEqual(90);
     expect(sttKeyterms([], 5)).toHaveLength(5);

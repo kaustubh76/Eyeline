@@ -207,6 +207,17 @@ describe('CueEngine regressions (found by the end-to-end run)', () => {
     await f.ingest(seg('That was the sole reason we met.', 'other', 0));
     expect(f.current).toBeNull();
   });
+
+  it('hears "EDH" (a spoken ETH, as Deepgram wrote it) as ETH only next to trading words', async () => {
+    const e = new CueEngine({ providers: providers(), now: () => 0 });
+    await e.ingest(seg("I'm going long EDH here. Stop at 1,500.", 'unknown', 0));
+    expect(e.current?.kind).toBe('call');
+    expect(e.current?.symbol).toBe('ETH');
+    const f = new CueEngine({ providers: providers(), now: () => 0 });
+    // In capitals it reads as a ticker (like LINK, NEAR): lowercase needs trading words.
+    await f.ingest(seg('the edh deck in that card game is fun.', 'other', 0));
+    expect(f.current).toBeNull();
+  });
 });
 
 describe('CueEngine: unknown speakers (simulator, phone mic)', () => {
