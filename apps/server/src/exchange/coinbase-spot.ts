@@ -8,9 +8,12 @@
  * - Coinbase's swap API skips Base Sepolia, so the calls are built here:
  *   ERC-20 `approve`, SwapRouter02 `exactInputSingle`, QuoterV2 quotes over
  *   public RPC (`eth_call`), and the fill read back from the receipt's logs.
- * - Testnet pools are not arbitraged: every quote is checked against the live
- *   market price, and a swap more than 5% away is refused (`trader:align`
- *   moves the pool back with one swap of the wallet's own test funds).
+ * - Testnet pools drift (a bot buys 20 USDC of WETH from this one every few
+ *   hours): every quote is checked against the live market price. A tap that
+ *   finds the pool more than 5% away first moves it back with one swap of the
+ *   wallet's own test funds (`trader:align` does the same by hand), and only
+ *   then trades; the WETH that moving the pool leaves behind is stock, never
+ *   part of your position.
  * - The wallet is never one of the journal's pin wallets, and a Coinbase
  *   policy (traderPolicy) lets it call only the router (paying itself) and the
  *   two tokens on Base Sepolia, and sign nothing else.
@@ -44,6 +47,10 @@ export const DAY_SENDS = 30;
 export const MONTH_SENDS = 90;
 /** The policy caps one wrap of test ETH at this (wei). */
 export const WRAP_CAP_WEI = 50_000_000_000_000_000n; // 0.05 ETH
+/** Test ETH always kept for gas when wrapping some to move the pool. */
+const GAS_RESERVE_WEI = 500_000_000_000_000n; // 0.0005 ETH
+/** Sends one pool fix may take: up to two wraps, an approval, the swap. */
+const FIX_SENDS = 4;
 const MIN_BUY_USD = 1;
 const MIN_SELL_USD = 0.5;
 const DUST_USD = 0.05;
@@ -220,10 +227,15 @@ interface TraderState {
   sends: { at: string; kind: string }[];
   approvals: Record<string, number>;
   last?: { weth: string; usdc: string; mark?: number };
+  /** WETH the wallet holds from moving the pool (wei): stock for the next fix, never part of the position. */
+  alignWeth?: string;
 }
 const fresh = (): TraderState => ({ v: 1, basis: {}, stops: {}, fills: {}, inflight: {}, sends: [], approvals: {} });
 
 export class TraderStateError extends Error {}
+
+const stockOf = (s: TraderState): bigint => BigInt(s.alignWeth ?? '0');
+const minus = (a: bigint, b: bigint): bigint => (a > b ? a - b : 0n);
 
 /* ---------------------------------- venue ---------------------------------- */
 
@@ -237,6 +249,8 @@ export interface CoinbaseSpotOptions {
   now?: () => number;
   log?: (m: string) => void;
   receiptMs?: number;
+  /** Move a drifted pool back before a trade (default on); off, such a tap is refused. */
+  autoAlign?: boolean;
 }
 
 const COINS: Record<string, { token: Hex; decimals: number }> = { ETH: { token: WETH, decimals: 18 } };
@@ -363,13 +377,17 @@ export class CoinbaseWalletSpot implements Exchange {
       lines.push(`${TRADER_ACCOUNT} ${short(w.address)} on Base Sepolia (testnet) | ${w.policy ? 'Coinbase policy: swaps only' : 'NO policy'}`);
       if (!w.policy) return { ok: false, lines, todo: 'npm run trader:setup (attaches the swaps-only policy)' };
       const [gas, usdc, weth] = await Promise.all([balanceOf(this.o.rpc, w.address), this.tokenBalance(USDC, w.address), this.tokenBalance(WETH, w.address)]);
-      lines.push(`${fmtEth(gas)} ETH gas, ${usd(usdc).toFixed(2)} USDC, ${eth(weth).toFixed(6)} WETH`);
+      const stock = stockOf(this.load());
+      lines.push(`${fmtEth(gas)} ETH gas, ${usd(usdc).toFixed(2)} USDC, ${eth(weth).toFixed(6)} WETH${stock > 0n ? ` (${eth(stock).toFixed(6)} of it pool stock)` : ''}`);
       if (gas === 0n) todo = `top up Base Sepolia ETH for gas at ${w.address}`;
       else if (usdc < 1_000_000n && weth === 0n) todo = `top up test USDC at ${w.address} (faucet.circle.com, Base Sepolia)`;
       const p = await this.poolCheck();
       const off = p.off === undefined ? 'no live ETH price to check it against' : `${pct(p.off)} vs market ${fmtPrice(p.mark!)}`;
-      lines.push(`ETH pool (Uniswap v3 0.01%): ${fmtPrice(p.pool)} (${off})${p.off !== undefined && Math.abs(p.off) > BAND ? ' -> npm run trader:align' : ''}`);
-      if (p.off !== undefined && Math.abs(p.off) > BAND) todo ??= 'npm run trader:align (the pool is off the market: ETH taps are refused until then)';
+      const drifted = p.off !== undefined && Math.abs(p.off) > BAND;
+      const auto = this.o.autoAlign !== false;
+      lines.push(`ETH pool (Uniswap v3 0.01%): ${fmtPrice(p.pool)} (${off})${drifted ? (auto ? ' -> the next ETH tap moves it back first' : ' -> npm run trader:align') : ''}`);
+      if (drifted && !auto) todo ??= 'npm run trader:align (the pool is off the market: ETH taps are refused until then)';
+      if (auto && gas < 20_000_000_000_000_000n) todo ??= `top up Base Sepolia ETH at ${w.address}: moving the pool back wraps some (${fmtEth(gas)} left)`;
       const s = this.load();
       const b = this.budget(s);
       lines.push(`budget ${b.day}/${DAY_SENDS} sends today, ${b.month}/${MONTH_SENDS} this month | stops watched by EYELINE`);
@@ -409,7 +427,7 @@ export class CoinbaseWalletSpot implements Exchange {
       weth = BigInt(s.last.weth);
       mark = s.last.mark;
     }
-    const size = eth(weth);
+    const size = eth(minus(weth, stockOf(s)));
     const basis = s.basis['ETH'];
     const entry = basis && basis.qty > 0 ? basis.cost / basis.qty : mark;
     const px = mark ?? entry;
@@ -452,6 +470,28 @@ export class CoinbaseWalletSpot implements Exchange {
     return this.fail(sym, side, `pool ${pct(px / mark - 1)} off the market: npm run trader:align`, o);
   }
 
+  /**
+   * A tap found the pool off the market: move it back first (inside the queue),
+   * when auto-align is on and the budget has room for a whole fix. False: the
+   * tap is refused as before, with the reason in the log.
+   */
+  private async fixPool(sym: string, px: number, mark: number, keepUsdc: bigint): Promise<boolean> {
+    if (this.o.autoAlign === false) return false;
+    const b = this.budget(this.load());
+    if (b.day + FIX_SENDS > DAY_SENDS || b.month + FIX_SENDS > MONTH_SENDS) {
+      this.o.log?.(`coinbase wallet: pool ${pct(px / mark - 1)} off, and the budget has no room to move it (${b.day}/${DAY_SENDS} today, ${b.month}/${MONTH_SENDS} this month)`);
+      return false;
+    }
+    this.o.log?.(`coinbase wallet: ${sym} pool ${fmtPrice(px)} vs market ${fmtPrice(mark)} (${pct(px / mark - 1)}): moving it back before the trade`);
+    try {
+      await this.alignNow({ keepUsdc, log: (m) => this.o.log?.(`coinbase wallet: align: ${m}`) });
+      return true;
+    } catch (e) {
+      this.o.log?.(`coinbase wallet: could not move the pool: ${explain(e)}`);
+      return false;
+    }
+  }
+
   open(symbol: string, side: Side, notionalUsd: number, stop?: number, o: OrderOptions = {}): Promise<Fill> {
     return this.serial(() => this.buy(symbol, side, notionalUsd, stop, o)).catch((e: unknown) => this.fail(symbol, 'BUY', explain(e, this.o.log), o));
   }
@@ -477,9 +517,14 @@ export class CoinbaseWalletSpot implements Exchange {
     const bal = await this.tokenBalance(USDC, me);
     if (bal < amountIn) amountIn = bal;
     if (usd(amountIn) < MIN_BUY_USD) return this.fail(sym, 'BUY', `only ${usd(bal).toFixed(2)} test USDC in the Coinbase wallet`, o);
-    const q = await this.quote(USDC, WETH, amountIn);
-    const px = usd(amountIn) / eth(q.out);
-    if (Math.abs(px / mark - 1) > BAND) return this.offMarket(sym, 'BUY', px, mark, o);
+    let q = await this.quote(USDC, WETH, amountIn);
+    let px = usd(amountIn) / eth(q.out);
+    if (Math.abs(px / mark - 1) > BAND) {
+      if (!(await this.fixPool(sym, px, mark, amountIn))) return this.offMarket(sym, 'BUY', px, mark, o);
+      q = await this.quote(USDC, WETH, amountIn);
+      px = usd(amountIn) / eth(q.out);
+      if (Math.abs(px / mark - 1) > BAND) return this.offMarket(sym, 'BUY', px, mark, o);
+    }
     let stopResult: StopResult | undefined;
     if (stop !== undefined) stopResult = stop >= mark ? { requested: stop, placed: false, error: `${fmtPrice(stop)} is above the market` } : { requested: stop, placed: true, id: 'eyeline', note: 'EYELINE watches it' };
     await this.ensureAllowance(me, USDC, amountIn);
@@ -499,14 +544,19 @@ export class CoinbaseWalletSpot implements Exchange {
     if (pending) return pending;
     await this.settlePending(cid);
     const me = await this.self();
-    const weth = await this.tokenBalance(WETH, me);
+    const weth = minus(await this.tokenBalance(WETH, me), stockOf(this.load()));
     const amountIn = fraction >= 0.999 ? weth : (weth * BigInt(Math.round(Math.min(1, Math.max(0, fraction)) * 1_000_000))) / 1_000_000n;
     const mark = await this.o.markOf(sym);
     if (!mark) return this.fail(sym, 'SELL', 'no live ETH price to check the pool', o);
     if (amountIn === 0n || eth(amountIn) * mark < (fraction >= 0.999 ? DUST_USD : MIN_SELL_USD)) return this.fail(sym, 'SELL', `nothing to sell: ${eth(weth).toFixed(6)} ETH in the wallet`, o);
-    const q = await this.quote(WETH, USDC, amountIn);
-    const px = usd(q.out) / eth(amountIn);
-    if (Math.abs(px / mark - 1) > BAND) return this.offMarket(sym, 'SELL', px, mark, o);
+    let q = await this.quote(WETH, USDC, amountIn);
+    let px = usd(q.out) / eth(amountIn);
+    if (Math.abs(px / mark - 1) > BAND) {
+      if (!(await this.fixPool(sym, px, mark, 0n))) return this.offMarket(sym, 'SELL', px, mark, o);
+      q = await this.quote(WETH, USDC, amountIn);
+      px = usd(q.out) / eth(amountIn);
+      if (Math.abs(px / mark - 1) > BAND) return this.offMarket(sym, 'SELL', px, mark, o);
+    }
     await this.ensureAllowance(me, WETH, amountIn);
     const data = swapData({ tokenIn: WETH, tokenOut: USDC, fee: POOL_FEE, recipient: me, amountIn, amountOutMinimum: (q.out * BigInt(Math.round((1 - SLIPPAGE) * 10_000))) / 10_000n });
     const sent = await this.send(cid, { kind: 'sell', symbol: sym, to: ROUTER, value: 0n, data, closing: fraction >= 0.999 });
@@ -642,71 +692,82 @@ export class CoinbaseWalletSpot implements Exchange {
 
   /**
    * Move the 0.01% pool back to the market with the wallet's own test funds: one
-   * swap (selling WETH, wrapped from test ETH if needed, when the pool is too
-   * high; buying with USDC when it is too low). Testnet pools have no
-   * arbitrageurs, so this is what keeps fills near the real price.
+   * swap. Too high: sell WETH (the pool stock first, then test ETH wrapped for
+   * it, at most 0.05 per wrap). Too low: buy WETH with spare USDC (it becomes
+   * pool stock). The position's WETH and the trade's USDC are never used.
    */
-  async align(o: { dryRun?: boolean; maxWrapWei?: bigint; log?: (m: string) => void } = {}): Promise<{ before: number; after: number; mark: number; tx?: string }> {
-    return this.serial(async () => {
-      const log = o.log ?? (() => {});
-      const me = await this.self();
-      const mark = await this.o.markOf('ETH');
-      if (!mark) throw new Error('no live ETH price');
-      const tiny = await this.quote(USDC, WETH, 10_000n);
-      const before = usd(10_000n) / eth(tiny.out);
-      log(`pool ${fmtPrice(before)} vs market ${fmtPrice(mark)} (${pct(before / mark - 1)})`);
-      if (Math.abs(before / mark - 1) <= 0.01) return { before, after: before, mark };
-      const sellWeth = before > mark;
-      const [tokenIn, tokenOut] = sellWeth ? [WETH, USDC] : [USDC, WETH];
-      // Bisect the input that leaves the pool at the market price.
-      let lo = 0n;
-      let hi = sellWeth ? (o.maxWrapWei ?? WRAP_CAP_WEI) : await this.tokenBalance(USDC, me);
-      let best: { amountIn: bigint; out: bigint; after: number } | undefined;
-      for (let i = 0; i < 12 && hi > lo; i++) {
-        const mid = (lo + hi) / 2n;
-        if (mid === 0n) break;
-        const q = await this.quote(tokenIn, tokenOut, mid).catch(() => null);
-        if (!q) {
-          hi = mid;
-          continue;
-        }
-        best = { amountIn: mid, out: q.out, after: q.priceAfter };
-        if (Math.abs(q.priceAfter / mark - 1) <= 0.003) break;
-        if (sellWeth ? q.priceAfter > mark : q.priceAfter < mark) lo = mid;
-        else hi = mid;
+  align(o: { dryRun?: boolean; log?: (m: string) => void } = {}): Promise<{ before: number; after: number; mark: number; tx?: string }> {
+    return this.serial(() => this.alignNow(o));
+  }
+
+  private async alignNow(o: { dryRun?: boolean; log?: (m: string) => void; keepUsdc?: bigint } = {}): Promise<{ before: number; after: number; mark: number; tx?: string }> {
+    const log = o.log ?? (() => {});
+    const me = await this.self();
+    const mark = await this.o.markOf('ETH');
+    if (!mark) throw new Error('no live ETH price');
+    const tiny = await this.quote(USDC, WETH, 10_000n);
+    const before = usd(10_000n) / eth(tiny.out);
+    log(`pool ${fmtPrice(before)} vs market ${fmtPrice(mark)} (${pct(before / mark - 1)})`);
+    if (Math.abs(before / mark - 1) <= 0.01) return { before, after: before, mark };
+    const sellWeth = before > mark;
+    const [tokenIn, tokenOut] = sellWeth ? [WETH, USDC] : [USDC, WETH];
+    const stock = stockOf(this.load());
+    const [gas, usdcBal] = await Promise.all([balanceOf(this.o.rpc, me), this.tokenBalance(USDC, me)]);
+    let lo = 0n;
+    let hi = sellWeth ? stock + minus(gas, GAS_RESERVE_WEI) : minus(usdcBal, o.keepUsdc ?? 0n);
+    if (hi === 0n) throw new Error(sellWeth ? 'no test ETH left to move the pool' : 'no spare test USDC to move the pool');
+    // Bisect the input that leaves the pool at the market price (or as near as the funds allow).
+    let best: { amountIn: bigint; out: bigint; after: number } | undefined;
+    for (let i = 0; i < 14 && hi > lo; i++) {
+      const mid = best === undefined && i === 0 ? hi : (lo + hi) / 2n;
+      if (mid === 0n) break;
+      const q = await this.quote(tokenIn, tokenOut, mid).catch(() => null);
+      if (!q) {
+        hi = mid - 1n;
+        continue;
       }
-      if (!best) throw new Error('the pool quoted nothing');
-      log(`${sellWeth ? `sell ${eth(best.amountIn).toFixed(6)} WETH` : `buy with ${usd(best.amountIn).toFixed(2)} USDC`} -> pool ${fmtPrice(best.after)} (${pct(best.after / mark - 1)})`);
-      if (o.dryRun) return { before, after: best.after, mark };
-      if (sellWeth) {
-        const have = await this.tokenBalance(WETH, me);
-        if (have < best.amountIn) {
-          const wrap = best.amountIn - have;
-          if (wrap > WRAP_CAP_WEI) throw new Error(`needs ${fmtEth(wrap)} ETH wrapped: over the policy's 0.05 ETH`);
-          const gas = await balanceOf(this.o.rpc, me);
-          if (gas < wrap + 200_000_000_000_000n) throw new Error(`needs ${fmtEth(wrap)} test ETH to wrap, has ${fmtEth(gas)}`);
-          const w = await this.send(`wrap-${this.now()}`, { kind: 'wrap', to: WETH, value: wrap, data: depositData() });
-          const wr = await this.receipt(w.hash!);
-          this.clearInflight(`wrap`, w.hash!);
-          if (!wr || wr.status !== '0x1') throw new Error(`wrap ${wr ? 'reverted' : 'not mined'} (tx ${short(w.hash!)})`);
-          log(`wrapped ${fmtEth(wrap)} ETH: ${txUrl(w.hash!)}`);
-        }
-      }
-      await this.ensureAllowance(me, tokenIn, best.amountIn);
-      const cid = `align-${this.now()}`;
-      const sent = await this.send(cid, {
-        kind: 'align',
-        to: ROUTER,
-        value: 0n,
-        data: swapData({ tokenIn, tokenOut, fee: POOL_FEE, recipient: me, amountIn: best.amountIn, amountOutMinimum: (best.out * 98n) / 100n }),
-      });
-      const r = await this.receipt(sent.hash!);
-      this.clearInflight('align', sent.hash!);
-      if (!r || r.status !== '0x1') throw new Error(`align swap ${r ? 'reverted' : 'not mined'} (tx ${short(sent.hash!)})`);
-      const after = usd(10_000n) / eth((await this.quote(USDC, WETH, 10_000n)).out);
-      log(`pool now ${fmtPrice(after)} (${pct(after / mark - 1)}): ${txUrl(sent.hash!)}`);
-      return { before, after, mark, tx: sent.hash };
+      const overshoot = sellWeth ? q.priceAfter < mark : q.priceAfter > mark;
+      if (!best || Math.abs(q.priceAfter / mark - 1) < Math.abs(best.after / mark - 1)) best = { amountIn: mid, out: q.out, after: q.priceAfter };
+      if (Math.abs(q.priceAfter / mark - 1) <= 0.003) break;
+      if (i === 0 && !overshoot) break; // all it can afford still leaves the pool on the same side: use it all
+      if (overshoot) hi = mid;
+      else lo = mid;
+    }
+    if (!best) throw new Error('the pool quoted nothing');
+    log(`${sellWeth ? `sell ${eth(best.amountIn).toFixed(6)} WETH` : `buy with ${usd(best.amountIn).toFixed(2)} USDC`} -> pool ${fmtPrice(best.after)} (${pct(best.after / mark - 1)})`);
+    if (o.dryRun) return { before, after: best.after, mark };
+    const fromStock = sellWeth ? (best.amountIn < stock ? best.amountIn : stock) : 0n;
+    for (let need = sellWeth ? best.amountIn - fromStock : 0n; need > 0n; ) {
+      const wrap = need > WRAP_CAP_WEI ? WRAP_CAP_WEI : need;
+      const w = await this.send(`wrap-${this.now()}-${need}`, { kind: 'wrap', to: WETH, value: wrap, data: depositData() });
+      const wr = await this.receipt(w.hash!);
+      this.clearInflight('wrap', w.hash!);
+      if (!wr || wr.status !== '0x1') throw new Error(`wrap ${wr ? 'reverted' : 'not mined'}: tx ${short(w.hash!)}`);
+      log(`wrapped ${fmtEth(wrap)} ETH: ${txUrl(w.hash!)}`);
+      need -= wrap;
+    }
+    await this.ensureAllowance(me, tokenIn, best.amountIn);
+    const sent = await this.send(`align-${this.now()}`, {
+      kind: 'align',
+      to: ROUTER,
+      value: 0n,
+      data: swapData({ tokenIn, tokenOut, fee: POOL_FEE, recipient: me, amountIn: best.amountIn, amountOutMinimum: (best.out * 98n) / 100n }),
     });
+    const r = await this.receipt(sent.hash!);
+    this.clearInflight('align', sent.hash!);
+    if (!r || r.status !== '0x1') throw new Error(`align swap ${r ? 'reverted' : 'not mined'}: tx ${short(sent.hash!)}`);
+    const s = this.load();
+    if (sellWeth) s.alignWeth = (stock - fromStock).toString();
+    else {
+      const got = (r.logs ?? [])
+        .filter((l) => same(l.address, WETH) && l.topics[0] === TRANSFER_TOPIC && same(`0x${(l.topics[2] ?? '').slice(-40)}`, me))
+        .reduce((a, l) => a + BigInt(l.data), 0n);
+      s.alignWeth = (stock + got).toString();
+    }
+    this.save(s);
+    const after = usd(10_000n) / eth((await this.quote(USDC, WETH, 10_000n)).out);
+    log(`pool now ${fmtPrice(after)} (${pct(after / mark - 1)}): ${txUrl(sent.hash!)}`);
+    return { before, after, mark, tx: sent.hash };
   }
 
   private clearInflight(prefix: string, hash: Hex): void {

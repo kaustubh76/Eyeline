@@ -200,7 +200,8 @@ function world(o: { usdc?: number; weth?: number; eth?: number; pool?: { weth: n
 
   const store = new Store(mkdtempSync(join(tmpdir(), 'eyeline-cb-')));
   const logs: string[] = [];
-  const venue = (max = 5) => new CoinbaseWalletSpot({ cdp, rpc, store, markOf: async () => st.mark, maxNotionalUsd: max, receiptMs: 0, now: () => st.now, log: (m) => logs.push(m) });
+  const venue = (max = 5, autoAlign = true) =>
+    new CoinbaseWalletSpot({ cdp, rpc, store, markOf: async () => st.mark, maxNotionalUsd: max, receiptMs: 0, now: () => st.now, log: (m) => logs.push(m), autoAlign });
   return {
     st,
     rpc,
@@ -261,9 +262,9 @@ describe('the Coinbase trading wallet (Base Sepolia swaps)', () => {
     expect(p!.entry).toBeCloseTo(f.avgPrice!, 0);
   });
 
-  it(`refuses a pool more than ${BAND * 100}% off the live market, and sends nothing`, async () => {
+  it(`with auto-fix off, refuses a pool more than ${BAND * 100}% off the live market, and sends nothing`, async () => {
     const w = world({ mark: 1500 }); // pool at 1,650: +10%
-    const f = await w.venue().open('ETH', 'long', 5, undefined, { clientOrderId: 'off' });
+    const f = await w.venue(5, false).open('ETH', 'long', 5, undefined, { clientOrderId: 'off' });
     expect(f.ok).toBe(false);
     expect(f.error).toBe('pool +10.0% off the market: npm run trader:align');
     expect(w.logs).toContain('coinbase wallet: ETH pool 1,650 vs market 1,500 (+10.0%): not sent - npm run trader:align');
@@ -433,7 +434,10 @@ describe('the Coinbase trading wallet (Base Sepolia swaps)', () => {
 
   it('the self-check reads only: balances, the pool against the market, the budget', async () => {
     const w = world({ mark: 1500 });
-    const c = await w.venue().selfCheck();
+    const auto = await w.venue().selfCheck();
+    expect(auto.lines[2]).toMatch(/\(\+10\.0% vs market 1,500\) -> the next ETH tap moves it back first$/);
+    expect(auto.todo).toBeUndefined();
+    const c = await w.venue(5, false).selfCheck();
     expect(c.ok).toBe(true);
     expect(c.lines[0]).toMatch(/^eyeline-trader 0x0000…00a1 on Base Sepolia \(testnet\) \| Coinbase policy: swaps only$/);
     expect(c.lines[1]).toBe('0.1 ETH gas, 20.00 USDC, 0.000000 WETH');
@@ -458,6 +462,67 @@ describe('the Coinbase trading wallet (Base Sepolia swaps)', () => {
     expect(Math.abs(f.avgPrice! / 1647 - 1)).toBeLessThan(BAND);
   });
 
+  it('a tap on a drifted pool (+48%, as on Nov 29) moves it back with wrapped test ETH, then buys near the market', async () => {
+    const w = world({ pool: { weth: 0.255, usdc: 618 }, mark: 1642, eth: 0.075, usdc: 65 }); // 2,424 vs 1,642
+    const f = await w.venue().open('ETH', 'long', 5, undefined, { clientOrderId: 'tap' });
+    expect(f.ok).toBe(true);
+    expect(Math.abs(f.avgPrice! / 1642 - 1)).toBeLessThan(BAND);
+    const kinds = w.sends.map((s) => (s.data.startsWith(SEL.deposit) ? 'wrap' : s.data.startsWith(SEL.approve) ? `approve ${lc(s.to) === lc(USDC) ? 'USDC' : 'WETH'}` : 'swap'));
+    // 0.0548 WETH needed here: over the policy's 0.05 per wrap, so it takes two wraps
+    expect(kinds.filter((k) => k !== 'wrap')).toEqual(['approve WETH', 'swap', 'approve USDC', 'swap']);
+    const wraps = w.sends.filter((s) => s.data.startsWith(SEL.deposit));
+    expect(wraps.length).toBe(2);
+    expect(wraps.every((s) => s.value <= 50_000_000_000_000_000n)).toBe(true);
+    expect(kinds.slice(0, 2)).toEqual(['wrap', 'wrap']);
+    expect(w.swaps.map((s) => s.recipient)).toEqual([lc(ME), lc(ME)]);
+    const [p] = await w.venue().getPositions();
+    expect(p!.size).toBeCloseTo(f.qty, 6); // the fix left no WETH behind in the position
+    expect(w.logs.some((l) => /ETH pool 2,4\d\d vs market 1,642 \(\+4\d\.\d%\): moving it back before the trade/.test(l))).toBe(true);
+  });
+
+  it("moving the pool never sells your position: a trim after a drift sells half of what you hold", async () => {
+    const w = world({ pool: { weth: 0.5, usdc: 825 }, mark: 1650 });
+    const v = w.venue();
+    const buy = await v.open('ETH', 'long', 5, undefined, { clientOrderId: 'b' });
+    w.st.y *= 1.3; // a bot pushes the pool up 30%
+    const trim = await v.reduce('ETH', 0.5, { clientOrderId: 't' });
+    expect(trim.ok).toBe(true);
+    expect(trim.qty).toBeCloseTo(buy.qty / 2, 5);
+    const [p] = await v.getPositions();
+    expect(p!.size).toBeCloseTo(buy.qty / 2, 5);
+    expect(w.sends.some((s) => s.data.startsWith(SEL.deposit))).toBe(true); // it wrapped test ETH for the fix
+  });
+
+  it('a pool below the market is moved up with spare USDC; that WETH is pool stock, not your position', async () => {
+    const w = world({ pool: { weth: 0.5, usdc: 825 }, mark: 1650, usdc: 200 });
+    const v = w.venue();
+    const a = await v.open('ETH', 'long', 5, undefined, { clientOrderId: 'a' });
+    w.st.y *= 0.8; // the pool falls 20% under the market
+    const b = await v.open('ETH', 'long', 5, undefined, { clientOrderId: 'b' });
+    expect(b.ok).toBe(true);
+    const state = JSON.parse(readFileSync(w.store.path('coinbase-trader.json'), 'utf8'));
+    expect(BigInt(state.alignWeth)).toBeGreaterThan(0n);
+    const [p] = await v.getPositions();
+    expect(p!.size).toBeCloseTo(a.qty + b.qty, 5);
+    expect((await v.selfCheck()).lines[1]).toMatch(/of it pool stock\)$/);
+    // the next fix down sells that stock before wrapping any test ETH
+    w.st.y *= 1.4;
+    await v.reduce('ETH', 1, { clientOrderId: 'c' });
+    const after = JSON.parse(readFileSync(w.store.path('coinbase-trader.json'), 'utf8'));
+    expect(BigInt(after.alignWeth)).toBeLessThan(BigInt(state.alignWeth));
+    expect(await v.getPositions()).toEqual([]);
+  });
+
+  it('no fix is started without budget room for all of it: the tap is refused, nothing sent', async () => {
+    const w = world({ pool: { weth: 0.255, usdc: 618 }, mark: 1642 });
+    const at = new Date(w.st.now).toISOString();
+    writeFileSync(w.store.path('coinbase-trader.json'), JSON.stringify({ v: 1, basis: {}, stops: {}, fills: {}, inflight: {}, approvals: {}, sends: Array.from({ length: DAY_SENDS - 3 }, () => ({ at, kind: 'buy' })) }));
+    const f = await w.venue().open('ETH', 'long', 5, undefined, { clientOrderId: 'x' });
+    expect(f.error).toMatch(/^pool \+4\d\.\d% off the market: npm run trader:align$/);
+    expect(w.sends).toEqual([]);
+    expect(w.logs.some((l) => /budget has no room to move it/.test(l))).toBe(true);
+  });
+
   it('poolPrice reads USDC per WETH from sqrtPriceX96 (token0 USDC, token1 WETH)', () => {
     // block 64,717,260: the 0.01% pool
     expect(poolPrice(1713621226351429335767312310083978n)).toBeCloseTo(2137.62, 1);
@@ -467,7 +532,7 @@ describe('the Coinbase trading wallet (Base Sepolia swaps)', () => {
 it('every error the wallet puts on the lens fits one 530 px line', async () => {
   const { getTextWidth } = await import('@evenrealities/pretext');
   const w = world({ mark: 1500, usdc: 0.4 });
-  const v = w.venue();
+  const v = w.venue(5, false);
   const errors = [
     (await v.open('SOL', 'long', 5)).error,
     (await v.open('ETH', 'short', 5)).error,
