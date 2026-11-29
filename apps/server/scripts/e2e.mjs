@@ -127,7 +127,8 @@ try {
     check('re-pairs with the token alone (no code)', c.msgs.some((m) => m.t === 'paired'));
     send(c, { t: 'demo', speed: 10, autotap: true });
     const all = [];
-    await until(() => c.frames().some((f) => f.title.startsWith('DONE: SOLD')), 60_000);
+    // The trim, then the unlock claim (F9), are seen live; then the socket drops during the ETH order.
+    await until(() => c.frames().some((f) => f.title.startsWith('NO: next unlock')), 60_000);
     all.push(...c.frames());
     c.ws.terminate(); // Wi-Fi blip mid-conversation
     await wait(600);
@@ -146,8 +147,41 @@ try {
     check('trim executed', titles.some((t) => t.startsWith('DONE: SOLD')));
     check('ETH long executed with its stop', all.some((f) => f.title.startsWith('DONE: BOUGHT') && f.body.some((l) => /^stop [\d,.]+ set$/.test(l))));
     check('recap on the lens', titles.some((t) => t.startsWith('RECAP')));
+    check('the replay opens on the meeting brief (F1)', all.some((f) => /^NEXT: Rahul in \d+m/.test(f.title) && f.body.some((l) => l.startsWith('book:'))));
+    check('unlock claim contradicted by your unlock list (F9)', titles.some((t) => t.startsWith('NO: next unlock')));
+    const decisions = all.filter((f) => f.decision && /^▶ (TRIM|OPEN)/.test(f.title));
+    const unruled = decisions.filter((f) => !f.body.includes('within rules'));
+    check(
+      'every decision seen carries the rule check, the TRIM included: "within rules" (SAFE-04)',
+      decisions.some((f) => f.title.startsWith('▶ TRIM')) && unruled.length === 0,
+      `${decisions.length} decisions; ${unruled.map((f) => `${f.title} :: ${f.body.join(' | ')}`).join(' / ')}`,
+    );
     const bad = all.flatMap((f) => [f.title, ...f.body, f.hint]).filter((l) => l && !fitsLens(l));
     check('every line fits 530 px of the G2 font, verified glyphs only', bad.length === 0, bad.slice(0, 3).join(' / '));
+    c.ws.close();
+  }
+
+  // 3b. the cancel window over the wire (SAFE-05): you tap the trim, then double-tap while it is SENDING
+  {
+    const c = await client({ deviceId: 'e2e-device', token });
+    await until(() => c.msgs.some((m) => m.t === 'paired'), 3000);
+    send(c, { t: 'demo', speed: 10 }); // the wearer taps, not the script
+    const shown = new Map();
+    const seen = (re) => c.frames().find((f) => re.test(f.title));
+    const tapOn = (f) => send(c, { t: 'input', gesture: 'click', source: 'ring', cardId: f.id, rev: f.rev, shownForMs: 1500 });
+    await until(() => seen(/^NEXT: Rahul/), 15_000);
+    tapOn(seen(/^NEXT: Rahul/)); // "tap: start"
+    await until(() => seen(/^▶ TRIM 50% SOL/), 60_000);
+    const trim = seen(/^▶ TRIM 50% SOL/);
+    shown.set('trim', trim);
+    await wait(600);
+    tapOn(trim);
+    await until(() => seen(/^SENDING TRIM/), 5000);
+    send(c, { t: 'input', gesture: 'double_click', source: 'ring' });
+    await until(() => seen(/^CANCELLED$/) || seen(/^DONE: SOLD/), 5000);
+    check('a double tap inside the cancel window sends nothing (SAFE-05, over the socket)', Boolean(seen(/^CANCELLED$/)) && !seen(/^DONE: SOLD/));
+    send(c, { t: 'stop' });
+    await until(() => c.frames().some((f) => f.title.startsWith('RECAP')), 30_000);
     c.ws.close();
   }
 
