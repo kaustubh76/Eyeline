@@ -209,7 +209,7 @@ flowchart LR
 ## Verify
 
 ```bash
-npm test          # 436 unit tests: kit 109, glasses 17, server 310 (incl. Hyperliquid's official signing vectors, the pre-trade rule check, the proof that HL paper only ever reads mainnet, the swap wallet paying only itself, the voice truth table, the carry math, both-legs-or-none, and journal tamper checks)
+npm test          # 439 unit tests: kit 109, glasses 17, server 313 (incl. Hyperliquid's official signing vectors, the pre-trade rule check, the proof that HL paper only ever reads mainnet, the swap wallet paying only itself, the voice truth table, the carry math, both-legs-or-none, and journal tamper checks)
 npm run typecheck
 npm run e2e       # 19 checks over the real WebSocket protocol, incl. the rule line on every decision, a double tap that cancels inside the window, and a socket killed mid-conversation and resumed
 npm run e2e:desk  # 17 checks, 18 when a live carry clears the bar (its card is checked too): Desk demo over the WebSocket on live books - two-leg decision, fills, guard, trim both, journal verifies, then pinned on Base Sepolia and checked by journal:proof
@@ -218,7 +218,7 @@ node apps/glasses/scripts/sim-desk.mjs --lens-dir docs/lens   # 10 checks: the D
 npm run journal:verify     # the decision journal's hash chain, day by day
 npm run journal:proof      # every anchor on Base Sepolia vs the journal: a rewritten day fails even with a consistent new chain
 node apps/server/scripts/e2e.mjs --spawn --whisper   # + real speech through local Whisper (17 checks, macOS)
-npm run e2e:voice    # opt-in, 11 checks: two macOS voices speak the café meeting through the real Deepgram and the real glasses socket, on a throwaway server (DEEPGRAM_API_KEY, macOS, about $0.01)
+npm run e2e:voice    # opt-in, 12 checks: two macOS voices speak the café meeting through the real Deepgram and the real glasses socket, on a throwaway server (DEEPGRAM_API_KEY, macOS, about $0.01)
 node apps/server/scripts/e2e.mjs --spawn --voice     # + teach the server a voice on the lens, then tell it from another (27 checks, macOS, all local)
 npm run voice:eval   # measures voice separation on synthesized voices, fitted on one set and reported on another (docs/VOICE.md)
 npm run e2e:sim   # 11 checks on the real glasses runtime in the Even Hub simulator, with real taps; saves every frame
