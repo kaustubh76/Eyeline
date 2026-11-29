@@ -1,5 +1,5 @@
 import { fmtChange, fmtPct, fmtPrice, fmtQty } from './format.js';
-import type { Card, CardAction, CardVariant, ClaimCheck, Detection, Position, Quote, Tone } from './types.js';
+import type { Card, CardAction, CardVariant, ClaimCheck, Detection, Position, Quote, RuleVerdict, Tone } from './types.js';
 
 let seq = 0;
 export const nextCardId = (p: string) => `${p}-${Date.now().toString(36)}-${(seq++).toString(36)}`;
@@ -100,6 +100,16 @@ export interface CallCardOptions {
   venueLabel?: string;
   /** The wearer's voiceprint matched the sentence: say so on the decision. */
   byVoice?: boolean;
+  /** SAFE-04: the host's verdict for each notional (same order as `callNotionals`). */
+  verdicts?: RuleVerdict[];
+}
+
+/** The line a rule verdict puts on a decision. */
+export const ruleLine = (v: RuleVerdict): string => (v.ok ? 'within rules' : `BLOCKED: ${v.reason}`);
+
+/** The notional choices a call card offers (swipe), in order. */
+export function callNotionals(o: { notionals?: number[]; defaultNotional?: number }): number[] {
+  return o.notionals?.length ? o.notionals : [o.defaultNotional ?? 100];
 }
 
 export function callCard(
@@ -117,15 +127,19 @@ export function callCard(
   if (!o.canExecute) {
     return { ...meta, symbol: call.symbol, title: `CALL: ${head}`, lines: [call.stop ? `stop ${fmtPrice(call.stop)}` : 'no stop said', now, 'logged to recap'], actions: [DISMISS] };
   }
-  const notionals = o.notionals?.length ? o.notionals : [o.defaultNotional ?? 100];
-  const variants: CardVariant[] = notionals.map((usd) => ({
-    title: `OPEN ${head}?`,
-    lines: [`$${usd} ${o.venueLabel ?? 'testnet'}${call.stop ? ` | stop ${fmtPrice(call.stop)}` : ''}`, now],
-    actions: [
-      { gesture: 'click', label: 'open', intent: { type: 'open', symbol: call.symbol, side: call.side, stop: call.stop, notionalUsd: usd } },
-      DECLINE,
-    ],
-  }));
+  const notionals = callNotionals(o);
+  const variants: CardVariant[] = notionals.map((usd, i) => {
+    const verdict = o.verdicts?.[i];
+    return {
+      title: `OPEN ${head}?`,
+      lines: [`$${usd} ${o.venueLabel ?? 'testnet'}${call.stop ? ` | stop ${fmtPrice(call.stop)}` : ''}`, now, ...(verdict ? [ruleLine(verdict)] : [])],
+      // A blocked choice has nothing to tap: only "no".
+      actions:
+        verdict && !verdict.ok
+          ? [DECLINE]
+          : [{ gesture: 'click', label: 'open', intent: { type: 'open', symbol: call.symbol, side: call.side, stop: call.stop, notionalUsd: usd } }, DECLINE],
+    };
+  });
   const start = Math.max(0, notionals.indexOf(o.defaultNotional ?? notionals[0]!));
   const v = variants[start]!;
   return {
@@ -144,7 +158,7 @@ export function callCard(
 /** Trim choices offered by swiping a reduce card. */
 export const TRIM_STEPS = [0.25, 1 / 3, 0.5, 0.75, 1];
 
-export function manageCard(m: Extract<Detection, { kind: 'manage' }>, position: Position | null, nowMs: number, o: { byVoice?: boolean } = {}): Card {
+export function manageCard(m: Extract<Detection, { kind: 'manage' }>, position: Position | null, nowMs: number, o: { byVoice?: boolean; verdict?: RuleVerdict } = {}): Card {
   if (!position) {
     return {
       ...base('mng', 'manage', 'attention', 82, `mng:${m.symbol}`, nowMs),
@@ -160,11 +174,11 @@ export function manageCard(m: Extract<Detection, { kind: 'manage' }>, position: 
     const left = position.size * (1 - f);
     return {
       title: f >= 1 ? `CLOSE ${m.symbol}?` : `TRIM ${pct}% ${m.symbol}?`,
-      lines: [`${posLine(position)} | ${fmtQty(position.size)} -> ${fmtQty(left)}`, o.byVoice ? 'reduce-only | your voice' : 'reduce-only market order'],
-      actions: [
-        { gesture: 'click', label: f >= 1 ? 'close' : `trim ${pct}%`, intent: { type: 'reduce', symbol: m.symbol, fraction: f } },
-        DECLINE,
-      ],
+      lines: [`${posLine(position)} | ${fmtQty(position.size)} -> ${fmtQty(left)}`, o.byVoice ? 'reduce-only | your voice' : 'reduce-only market order', ...(o.verdict ? [ruleLine(o.verdict)] : [])],
+      actions:
+        o.verdict && !o.verdict.ok
+          ? [DECLINE]
+          : [{ gesture: 'click', label: f >= 1 ? 'close' : `trim ${pct}%`, intent: { type: 'reduce', symbol: m.symbol, fraction: f } }, DECLINE],
     };
   });
   const start = steps.indexOf(m.fraction);

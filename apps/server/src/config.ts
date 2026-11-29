@@ -104,6 +104,20 @@ export function loadConfig() {
     },
 
     /**
+     * SAFE-04 pre-trade rules, shown on every decision ("within rules" /
+     * "BLOCKED: …"). The size cap is MAX_NOTIONAL_USD above.
+     */
+    rules: {
+      /** Opens are blocked once today's PnL (realised + unrealised) is down this much (USD). 0 = off. */
+      dailyLossLimitUsd: num('DAILY_LOSS_LIMIT_USD', 0),
+      /** Comma list, e.g. BTC,ETH; empty = every coin. */
+      allowedSymbols: (env('ALLOWED_SYMBOLS') ?? '')
+        .split(',')
+        .map((s) => s.trim().toUpperCase())
+        .filter(Boolean),
+    },
+
+    /**
      * Your Coinbase trading wallet (npm run trader:setup): ETH taps become real
      * Uniswap swaps on Base Sepolia (testnet), from a CDP server account of its
      * own that a Coinbase policy limits to swaps. Every other coin stays on the

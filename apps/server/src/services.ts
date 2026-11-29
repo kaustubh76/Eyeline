@@ -10,6 +10,7 @@ import { addressOf, HyperliquidTestnet } from './exchange/hyperliquid.js';
 import { CoinbaseWalletSpot, type TraderCdp } from './exchange/coinbase-spot.js';
 import { HyperliquidPaper } from './exchange/hyperliquid-paper.js';
 import { RoutedExchange } from './exchange/routed.js';
+import { PnlLedger } from './rules.js';
 import type { Exchange } from './exchange/types.js';
 import { FactChecker, loadUnlocks } from './facts.js';
 import { AgendaChain, LocalAgenda, type AgendaSource } from './integrations/agenda.js';
@@ -65,6 +66,8 @@ export interface Services {
   journal: Journal;
   /** The journal's Coinbase wallet: pins it on Base Sepolia. Built here without network; the server starts it. */
   anchors: AnchorService;
+  /** Today's realised PnL from EYELINE's own trims and closes (the daily loss rule). */
+  pnl: PnlLedger;
   log: (m: string) => void;
   /** Resolves when background setup (exchange detect, Whisper load, Telegram login) settled. */
   ready: Promise<void>;
@@ -86,6 +89,7 @@ const COIN_WORDS = ASSETS.flatMap((a) => [...a.aliases, ...(a.ambiguous ?? [])])
 export async function buildServices(config: Config, rootDir: string, log: (m: string) => void = console.log): Promise<Services> {
   const dataDir = join(rootDir, 'data');
   const store = new Store(config.dataDir ?? join(rootDir, '.data'));
+  const pnl = new PnlLedger(store);
   // Models are big and the same for every data dir (tests and e2e runs use temporary ones).
   const modelsDir = config.modelsDir ?? join(rootDir, '.data', 'models');
 
@@ -347,6 +351,7 @@ export async function buildServices(config: Config, rootDir: string, log: (m: st
     desk,
     journal,
     anchors,
+    pnl,
     log,
     ready,
   };

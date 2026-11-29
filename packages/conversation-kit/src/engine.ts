@@ -1,4 +1,4 @@
-import { callCard, claimCard, contextCard, manageCard, questionCard, theirTradeCard, withVariant } from './cards.js';
+import { callCard, callNotionals, claimCard, contextCard, manageCard, questionCard, theirTradeCard, withVariant } from './cards.js';
 import { detect } from './detect.js';
 import { followupOwner, resolveSpeaker } from './speaker.js';
 import {
@@ -10,6 +10,8 @@ import {
   type Gesture,
   type Intent,
   type Owner,
+  type RuleVerdict,
+  type TradeRules,
   type Position,
   type Quote,
   type Side,
@@ -79,6 +81,8 @@ export interface CueEngineOptions {
    * while the rest is on paper): that venue's label and sizes, for its cards.
    */
   tradeTerms?: (symbol: string) => { venueLabel?: string; notionals?: number[]; defaultNotional?: number } | undefined;
+  /** SAFE-04: the host's pre-trade rules; each decision shows their verdict and a blocked choice has no tap. */
+  rules?: TradeRules;
   /** A decision must have been on the lens this long before a tap executes it. */
   minDwellMs?: number;
   /** The other person's first name, for "RAHUL: TRIM 50% SOL" (default "THEM"). */
@@ -119,7 +123,7 @@ export class CueEngine {
   private mutedUntil = -Infinity;
   private cooldown = new Map<string, number>();
   private listeners = new Set<CardListener>();
-  private readonly o: Required<Omit<CueEngineOptions, 'providers' | 'now' | 'notionals' | 'defaultNotional' | 'venueLabel' | 'tradeTerms' | 'otherName'>>;
+  private readonly o: Required<Omit<CueEngineOptions, 'providers' | 'now' | 'notionals' | 'defaultNotional' | 'venueLabel' | 'tradeTerms' | 'rules' | 'otherName'>>;
 
   constructor(private readonly opts: CueEngineOptions) {
     this.o = {
@@ -204,19 +208,32 @@ export class CueEngine {
         // Their calls are worth knowing, never worth a button.
         if (who.gate !== 'self') return d.speaker === 'other' ? theirTradeCard(d, pos ?? null, now, this.opts.otherName) : null;
         const terms = this.opts.tradeTerms?.(d.symbol);
+        const sizes = { notionals: terms?.notionals ?? this.opts.notionals, defaultNotional: terms?.defaultNotional ?? this.opts.defaultNotional };
+        // SAFE-04: every size the card offers gets the host's verdict. A rule that
+        // can't be checked blocks an open (fail closed).
+        const rules = this.opts.rules;
+        const verdicts =
+          rules && this.o.canExecute
+            ? await Promise.all(
+                callNotionals(sizes).map(async (usd): Promise<RuleVerdict> => (await safe(() => rules.check({ type: 'open', symbol: d.symbol, notionalUsd: usd }))) ?? { ok: false, reason: 'rules unavailable' }),
+              )
+            : undefined;
         return callCard(d, quote ?? null, pos ?? null, now, {
           canExecute: this.o.canExecute,
-          notionals: terms?.notionals ?? this.opts.notionals,
-          defaultNotional: terms?.defaultNotional ?? this.opts.defaultNotional,
+          ...sizes,
           venueLabel: terms?.venueLabel ?? this.opts.venueLabel,
           byVoice: who.byVoice,
+          verdicts,
         });
       }
       case 'manage': {
         this.ledger.moves.push({ tMs, speaker: d.speaker, item: { symbol: d.symbol, op: d.op, fraction: d.fraction, text: d.text } });
         const pos = (await safe(() => positions?.getPosition(d.symbol))) ?? null;
         if (who.gate !== 'self') return d.speaker === 'other' ? theirTradeCard(d, pos, now, this.opts.otherName) : null;
-        return manageCard(d, pos, now, { byVoice: who.byVoice });
+        // SAFE-04: reducing risk is never blocked by a rule that can't be checked (fail open).
+        const rules = this.opts.rules;
+        const verdict = rules && pos ? ((await safe(() => rules.check({ type: 'reduce', symbol: d.symbol, fraction: d.fraction }))) ?? { ok: true as const }) : undefined;
+        return manageCard(d, pos, now, { byVoice: who.byVoice, verdict });
       }
       case 'desk': {
         // Only your own words reach the desk; someone else's "carry" is never a button.

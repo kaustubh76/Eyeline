@@ -135,3 +135,79 @@ describe('a decision queued behind the one you confirm (ENG)', () => {
     w.dispose();
   });
 });
+
+describe('SAFE-04: the pre-trade rule check on every decision', () => {
+  const rules = () => s.config.rules;
+  const original = { ...loadConfig().rules };
+  afterEach(() => {
+    rules().allowedSymbols = original.allowedSymbols;
+    rules().dailyLossLimitUsd = original.dailyLossLimitUsd;
+  });
+
+  it('a trim shows "within rules"; with ALLOWED_SYMBOLS=BTC an ETH open shows "BLOCKED: symbol" and nothing can be tapped', async () => {
+    const orders = recordOrders();
+    rules().allowedSymbols = ['BTC'];
+    const reg = new Registry(s, 60_000);
+    const g = glasses();
+    const w = reg.attach('spec-4', {}, g.send);
+    const stt = await liveSession(w);
+    stt.say("I'll trim half my SOL.", 0, 1500, 'self');
+    await w.drain();
+    expect(g.last()?.body).toContain('within rules'); // reducing risk is always allowed
+    w.engine.dismiss();
+    stt.say("I'm going long ETH here, stop at 1,500.", 2000, 4000, 'self');
+    await w.drain();
+    const eth = g.last()!;
+    expect(eth.title).toMatch(/^▶ OPEN LONG ETH/);
+    expect(eth.body).toContain('BLOCKED: symbol');
+    expect(eth.hint).not.toMatch(/tap/);
+    await w.input('click', { cardId: eth.id, rev: eth.rev, shownForMs: 1500 });
+    expect(orders).toEqual([]);
+    await w.stop();
+    w.dispose();
+  });
+
+  it('once today is down past DAILY_LOSS_LIMIT_USD, opens are blocked and trims still go out', async () => {
+    const orders = recordOrders();
+    rules().dailyLossLimitUsd = 50;
+    const reg = new Registry(s, 60_000);
+    const g = glasses();
+    const w = reg.attach('spec-5', {}, g.send);
+    const stt = await liveSession(w);
+    // Today = realised (earlier tests' trims included) + the demo book's unrealised: put it at exactly -80.
+    const unrealised = (await s.demoExchange.getPositions()).reduce((a, p) => a + (p.unrealizedPnl ?? 0), 0);
+    const shift = -80 - unrealised - s.pnl.today();
+    s.pnl.add(shift);
+    stt.say("I'm going long ETH here, stop at 1,500.", 0, 2000, 'self');
+    await w.drain();
+    expect(g.last()?.body).toContain('BLOCKED: daily loss');
+    w.engine.dismiss();
+    stt.say("I'll trim half my SOL.", 3000, 4500, 'self');
+    await w.drain();
+    const trim = g.last()!;
+    expect(trim.body).toContain('within rules');
+    await w.input('click', { cardId: trim.id, rev: trim.rev, shownForMs: 1500 });
+    expect(orders).toEqual(['reduce SOL 0.5']);
+    s.pnl.add(-shift);
+    await w.stop();
+    w.dispose();
+  });
+
+  it('is checked again at execution: a card drawn within rules is not sent once the rules block it', async () => {
+    const orders = recordOrders();
+    const reg = new Registry(s, 60_000);
+    const g = glasses();
+    const w = reg.attach('spec-6', {}, g.send);
+    const stt = await liveSession(w);
+    stt.say("I'm going long ETH here, stop at 1,500.", 0, 2000, 'self');
+    await w.drain();
+    const eth = g.last()!;
+    expect(eth.body).toContain('within rules');
+    rules().allowedSymbols = ['BTC']; // the rules change while the card is up
+    await w.input('click', { cardId: eth.id, rev: eth.rev, shownForMs: 1500 });
+    expect(orders).toEqual([]);
+    expect(g.last()).toMatchObject({ title: 'NOT SENT: ETH', body: ['BLOCKED: symbol', 'nothing was sent'] });
+    await w.stop();
+    w.dispose();
+  });
+});

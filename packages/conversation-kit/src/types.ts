@@ -189,6 +189,17 @@ export type Intent =
   | { type: 'custom'; name: string; payload?: Record<string, unknown> };
 
 /** Intents that change something in the outside world need the strict confirm checks. */
+/**
+ * SAFE-04, the host's pre-trade rules (symbol list, size cap, daily loss limit).
+ * Asked for every decision before it is shown: the verdict is a line on the
+ * card ("within rules" / "BLOCKED: <reason>"), and a blocked choice has no tap.
+ */
+export type RuleVerdict = { ok: true } | { ok: false; reason: string };
+export type RuleRequest = { type: 'open'; symbol: string; notionalUsd: number } | { type: 'reduce'; symbol: string; fraction: number };
+export interface TradeRules {
+  check(req: RuleRequest): Promise<RuleVerdict> | RuleVerdict;
+}
+
 export function isExecuting(intent: Intent): boolean {
   return intent.type === 'reduce' || intent.type === 'open' || (intent.type === 'custom' && intent.payload?.['executes'] === true);
 }

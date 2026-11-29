@@ -42,6 +42,7 @@ import type { DeskEvent } from './desk/desk.js';
 import { DeskLens } from './desk/lens.js';
 import { JOURNAL_VIEW_KEY, journalCard, notPinnedCard, pinnedCard, pinningCard } from './journal-cards.js';
 import { nothingNewDetail } from './anchor-service.js';
+import { PreTradeRules, realizedPnl } from './rules.js';
 
 export interface StartOptions {
   scripted?: ScriptedStt;
@@ -362,6 +363,7 @@ export class Wearer {
         defaultNotional: cfg.defaultNotionalUsd,
         venueLabel: exchange.label,
         tradeTerms: exchange.termsFor ? (symbol) => cardTerms(exchange.termsFor!(symbol)) : undefined,
+        rules: this.rulesFor(exchange),
         onTranscript: (seg) => this.onTranscript(seg),
         onDictation: (seg) => this.applyDictation(this.dictation?.key, seg.text),
       });
@@ -673,6 +675,18 @@ export class Wearer {
 
   /* ------------------------------ actions ------------------------------ */
 
+  /** SAFE-04: the rules a decision on `ex` is checked against (on the card, and again at execution). */
+  private rulesFor(ex: Exchange): PreTradeRules {
+    const { binance, rules } = this.s.config;
+    return new PreTradeRules({
+      maxNotionalUsd: binance.maxNotionalUsd,
+      dailyLossLimitUsd: rules.dailyLossLimitUsd,
+      allowedSymbols: rules.allowedSymbols,
+      positions: () => ex.getPositions(),
+      realizedToday: () => this.s.pnl.today(),
+    });
+  }
+
   /**
    * The cancel window before anything executes. Only one is ever open: a
    * second one is refused (the first stays cancellable), and each window's
@@ -777,14 +791,29 @@ export class Wearer {
       ),
       kind: 'result',
     });
-    const gate = await this.undoWindow(UNDO_MS);
     const jsession = sess ? `${this.deviceId.slice(0, 6)}-${sess.startedAt.toISOString()}` : undefined;
+    // SAFE-04 again at execution (today's PnL may have moved since the card was
+    // drawn). Checked after SENDING is up, so nothing queued flashes meanwhile.
+    // A reduce is always allowed; its entry is read now, for today's realised PnL.
+    const before = intent.type === 'reduce' ? ex.getPosition(intent.symbol).catch(() => null) : null;
+    if (intent.type === 'open') {
+      const verdict = await this.rulesFor(ex).check({ type: 'open', symbol: intent.symbol, notionalUsd: notional });
+      if (!verdict.ok) {
+        this.s.journal.record({ event: 'rejected', actor: 'system', session: jsession, symbol: intent.symbol, venue: terms?.venue ?? ex.venue, reason: `BLOCKED: ${verdict.reason}` }, (m) => this.log(m));
+        return this.result(`NOT SENT: ${intent.symbol}`, [`BLOCKED: ${verdict.reason}`, 'nothing was sent']);
+      }
+    }
+    const gate = await this.undoWindow(UNDO_MS);
     if (!gate.go) {
       this.s.journal.record({ event: 'cancelled', actor: 'lens', session: jsession, symbol: intent.symbol, card: { id: card.id, rev: card.rev, title: card.title, lines: card.lines }, reason: gate.why }, (m) => this.log(m));
       return this.result('CANCELLED', [gate.why, 'nothing was sent']);
     }
     const o = { clientOrderId: clientOrderId(card.id) };
     const fill = intent.type === 'reduce' ? await ex.reduce(intent.symbol, intent.fraction, o) : await ex.open(intent.symbol, intent.side, notional, intent.stop, o);
+    if (fill.ok && before && fill.avgPrice) {
+      const pos = await before;
+      if (pos) this.s.pnl.add(realizedPnl(pos, fill.avgPrice, fill.qty));
+    }
     this.s.journal.record(
       {
         event: fill.ok ? 'filled' : 'rejected',
