@@ -110,7 +110,10 @@ export async function runDemo(w: Wearer, script: DemoScript, market: MarketProvi
       }
     : undefined;
 
-  if (realtime) {
+  if (!realtime) {
+    // The replay starts on the meeting brief too (F1), then goes straight on.
+    await w.showBrief(meeting);
+  } else {
     await w.showBrief(meeting);
     if (o.autotap) await sleep(3000 / speed);
     else {

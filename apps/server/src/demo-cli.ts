@@ -2,7 +2,14 @@
  * `npm run demo` - replays the café conversation in the terminal and prints
  * exactly what the lens shows, card by card, then the recap. No keys needed:
  * prices are live (or a labelled snapshot offline); the book is the demo book.
+ *
+ * A replay never touches your real data: it runs on a throwaway data folder
+ * unless DATA_DIR is set (the journal in .data is hash-chained and pinned on
+ * Base Sepolia), pins nothing unless JOURNAL_ANCHOR is set, and delivers the
+ * recap nowhere (Telegram, Notion, Gmail, Calendar) unless `-- --deliver`.
  */
+import { mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { LensFrame, ToGlasses } from '@eyeline/conversation-kit';
@@ -15,12 +22,29 @@ import { Wearer } from './wearer.js';
 const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
 const base = loadConfig();
 const live = process.env['DEMO_LIVE_EXCHANGE'] === '1';
+const deliver = process.argv.slice(2).includes('--deliver');
+process.env['JOURNAL_ANCHOR'] ??= 'off';
+const dataDir = process.env['DATA_DIR'] ? base.dataDir : mkdtempSync(join(tmpdir(), 'eyeline-demo-'));
 const services = await buildServices(
-  { ...base, forceMock: !live, followupDelayMs: 2_147_000_000, stt: { ...base.stt, whisper: false }, telegram: { ...base.telegram, session: undefined } },
+  {
+    ...base,
+    dataDir,
+    forceMock: !live,
+    followupDelayMs: 2_147_000_000,
+    stt: { ...base.stt, whisper: false },
+    telegram: deliver ? { ...base.telegram, session: undefined } : { ...base.telegram, botToken: undefined, session: undefined },
+    ...(deliver
+      ? {}
+      : {
+          notion: { token: undefined, recapDatabaseId: undefined, notesDatabaseId: undefined },
+          google: { clientId: undefined, clientSecret: undefined, refreshToken: undefined },
+        }),
+  },
   root,
   () => {},
 );
 await services.ready;
+console.log(`data: ${process.env['DATA_DIR'] ? dataDir : `throwaway (${dataDir})`} | recap delivery: ${deliver ? 'on' : 'off (-- --deliver to send it)'}`);
 
 const W = 64;
 const box = (label: string, f: LensFrame) => {
