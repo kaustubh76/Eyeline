@@ -132,6 +132,8 @@ export class Wearer {
   private mic: MicMode = 'off';
   private note: string | undefined;
   private pendingExec: { cancel: (why: string) => void } | null = null;
+  /** Executing intents between the tap and the venue's answer (0 or 1). */
+  private inFlight = 0;
   private dictation: Dictation | null = null;
   private frame: LensFrame | null = null;
   private status = '';
@@ -545,6 +547,15 @@ export class Wearer {
           else await this.showBrief();
           return;
         }
+        // One action at a time: while an order (or a send) is in its cancel
+        // window or on its way, another executing tap is refused, so a double
+        // tap always cancels the one action that is pending.
+        const tap = cur.actions.find((a) => a.gesture === 'click');
+        if (tap && isExecuting(tap.intent) && (this.inFlight > 0 || this.pendingExec)) {
+          this.journalTap(cur, 'busy', ctx);
+          this.toast('one action at a time - wait for the last one');
+          return;
+        }
         const r = this.engine.act('click', ctx);
         this.journalTap(r.ok ? r.card : cur, r.ok ? 'confirmed' : r.reason, ctx, r.ok ? r.intent : undefined);
         if (!r.ok) return this.refused(r.reason);
@@ -662,19 +673,26 @@ export class Wearer {
 
   /* ------------------------------ actions ------------------------------ */
 
+  /**
+   * The cancel window before anything executes. Only one is ever open: a
+   * second one is refused (the first stays cancellable), and each window's
+   * timer clears its own handle only - never a newer one's.
+   */
   private undoWindow(ms: number): Promise<{ go: true } | { go: false; why: string }> {
+    if (this.pendingExec) return Promise.resolve({ go: false, why: 'another action is pending' });
     return new Promise((resolve) => {
-      const t = setTimeout(() => {
-        this.pendingExec = null;
-        resolve({ go: true });
-      }, ms);
-      this.pendingExec = {
-        cancel: (why) => {
+      const handle = {
+        cancel: (why: string) => {
           clearTimeout(t);
-          this.pendingExec = null;
+          if (this.pendingExec === handle) this.pendingExec = null;
           resolve({ go: false, why });
         },
       };
+      const t = setTimeout(() => {
+        if (this.pendingExec === handle) this.pendingExec = null;
+        resolve({ go: true });
+      }, ms);
+      this.pendingExec = handle;
     });
   }
 
@@ -682,7 +700,18 @@ export class Wearer {
     this.engine.push({ ...statusCard(title, lines, this.engine.nowMs, 96, tone), kind: 'result' });
   }
 
+  /** Executing intents count as in flight from the tap to the venue's answer (see `input`). */
   private async handle(intent: Intent, card: Card): Promise<void> {
+    if (!isExecuting(intent)) return this.handleIntent(intent, card);
+    this.inFlight++;
+    try {
+      await this.handleIntent(intent, card);
+    } finally {
+      this.inFlight--;
+    }
+  }
+
+  private async handleIntent(intent: Intent, card: Card): Promise<void> {
     switch (intent.type) {
       case 'reduce':
       case 'open':

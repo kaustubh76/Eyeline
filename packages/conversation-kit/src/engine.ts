@@ -327,7 +327,10 @@ export class CueEngine {
     this.ledger.intents.push({ tMs: now, speaker: 'self', item: { intent: action.intent, cardId: card.id } });
     if (action.intent.type === 'note') this.ledger.notes.push({ tMs: now, speaker: 'self', item: { text: action.intent.text } });
     this.setShown(null, now);
-    this.pump();
+    // An executing tap is followed at once by the host's own card (SENDING…):
+    // pulling the next queued card now would flash it and lose it under that.
+    // It stays queued and shows when the result card is done.
+    if (!isExecuting(action.intent)) this.pump();
     return { ok: true, intent: action.intent, card };
   }
 
