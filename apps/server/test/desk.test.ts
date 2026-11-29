@@ -684,6 +684,43 @@ describe('paper liquidation and the experiment rule', () => {
     expect(desk.pairs.all().filter((x) => x.tag === st.tag && x.symbol === 'SOL')).toHaveLength(1);
   });
 
+  it('a paper leg retries a book that failed to load once, on the live book; two failures fail plainly', async () => {
+    const { feeds, board, paper } = deskFixture();
+    await board.refresh();
+    const venue = new PaperVenue('bybit', board, paper, { retryMs: 1 });
+    const book = feeds.bybit.book.bind(feeds.bybit);
+    let calls = 0;
+    feeds.bybit.book = async (s) => {
+      calls++;
+      if (calls === 1) throw new Error('The operation was aborted due to timeout');
+      return book(s);
+    };
+    const ok = await venue.market('SOL', 'sell', 1, { clientId: 'r1' });
+    expect(ok).toMatchObject({ ok: true, qty: 1 });
+    expect(calls).toBe(2);
+    expect(board.shaky('bybit')).toBe(true); // the dropped request is remembered
+    feeds.bybit.book = async () => {
+      throw new Error('The operation was aborted due to timeout');
+    };
+    const bad = await venue.market('ETH', 'sell', 1, { clientId: 'r2' });
+    expect(bad).toMatchObject({ ok: false, error: 'no Bybit order book: The operation was aborted due to timeout' });
+  });
+
+  it('the lens offers no carry with a leg on a venue that failed to load in the last 10 minutes', async () => {
+    const { feeds, board, desk, later } = deskRig();
+    await board.refresh();
+    vi.spyOn(desk, 'opportunities').mockResolvedValue([carryFor()]);
+    (desk as unknown as { realizedApr: () => Promise<number> }).realizedApr = async () => 30;
+    expect((await desk.best())?.carry.symbol).toBe('SOL');
+    feeds.bybit.book = async () => {
+      throw new Error('The operation was aborted due to timeout');
+    };
+    await board.book('bybit', 'SOL').catch(() => undefined);
+    expect(await desk.best()).toBeNull();
+    later(11 * 60_000);
+    expect((await desk.best())?.carry.symbol).toBe('SOL');
+  });
+
   it('catches a wick between samples from mark-price candles, and takes back funding booked after it', async () => {
     const { feeds, board, journal, desk } = deskRig();
     await board.refresh();

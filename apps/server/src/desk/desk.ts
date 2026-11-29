@@ -373,6 +373,9 @@ export class Desk {
   async best(sizeUsd = this.sizeUsd): Promise<{ carry: Carry; realized24hAprPct: number } | null> {
     for (const c of await this.opportunities(5, sizeUsd)) {
       if (!cardWorthy(c)) continue;
+      // A pair is only offered if both legs can be managed later: a venue that failed to load in
+      // the last 10 minutes could leave a trim with one leg done (UNHEDGED).
+      if (this.board.shaky(c.short.venue) || this.board.shaky(c.long.venue)) continue;
       const r = await this.realizedApr(c);
       if (r !== undefined && r >= CARD_RULES.minNetAprPct) return { carry: c, realized24hAprPct: r };
     }

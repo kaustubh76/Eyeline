@@ -32,6 +32,8 @@ interface FeedState {
   openUntil: number;
   lastOkAt?: number;
   lastError?: string;
+  /** The last time its tickers or an order book failed to load. */
+  failedAt?: number;
 }
 
 /**
@@ -94,6 +96,7 @@ export class FundingBoard {
             s.lastError = undefined;
           } catch (e) {
             s.failures++;
+            s.failedAt = this.now();
             s.lastError = ((e as Error)?.message ?? String(e)).slice(0, 160);
             s.openUntil = this.now() + Math.min(600_000, 15_000 * 2 ** (s.failures - 1));
             if (s.failures === 1) this.o.log?.(`desk: ${VENUE_LABEL[s.feed.id]} unavailable (${s.lastError})`);
@@ -174,7 +177,11 @@ export class FundingBoard {
     if (!feed) return Promise.reject(new Error(`no feed for ${venue}`));
     const p = feed.book(symbol);
     this.books.set(key, { at: this.now(), p });
-    p.catch(() => this.books.delete(key));
+    p.catch(() => {
+      this.books.delete(key);
+      const s = this.states.get(venue);
+      if (s) s.failedAt = this.now();
+    });
     return p.then((b) => this.shockBook(b));
   }
 
@@ -192,6 +199,12 @@ export class FundingBoard {
 
   get demoShockActive(): boolean {
     return this.shocks.size > 0;
+  }
+
+  /** True when this venue's tickers or an order book failed to load within `withinMs`. */
+  shaky(venue: VenueId, withinMs = 600_000): boolean {
+    const at = this.states.get(venue)?.failedAt;
+    return at !== undefined && this.now() - at < withinMs;
   }
 
   /** DEMO ONLY: is this coin's price scripted right now? */

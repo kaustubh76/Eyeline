@@ -75,6 +75,8 @@ export interface PaperOptions {
   leverage?: number;
   /** Maintenance margin rate used for the liquidation estimate. */
   mmr?: number;
+  /** Wait before the one retry of a book that failed to load (ms). */
+  retryMs?: number;
 }
 
 /** Isolated-margin liquidation estimate: where the margin (1/leverage) minus maintenance is gone. */
@@ -116,7 +118,12 @@ export class PaperVenue implements LegVenue {
     if (!(want > 0)) return fail('zero quantity');
     let levels;
     try {
-      const b = await this.board.book(this.id, symbol);
+      // One retry: a venue that drops a single request (binance.com here) answers the next. Always
+      // the live book, never a made-up price.
+      const b = await this.board.book(this.id, symbol).catch(async () => {
+        await new Promise((r) => setTimeout(r, this.o.retryMs ?? 750));
+        return this.board.book(this.id, symbol);
+      });
       levels = side === 'buy' ? b.asks : b.bids;
     } catch (e) {
       return fail(`no ${VENUE_LABEL[this.id]} order book: ${(e as Error).message}`);
