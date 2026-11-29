@@ -92,7 +92,7 @@ The G2 app is the display and the input. Everything else runs on your own EYELIN
 | Exchanges | Public APIs of Binance, Bybit, OKX, Hyperliquid and Deribit; the Hyperliquid testnet (our EIP-712 signing, checked against Hyperliquid's official vectors; `@noble/*`, `@msgpack/msgpack`); the Deribit testnet |
 | Coinbase | CDP Server Wallet v2 (`@coinbase/cdp-sdk`) on Base Sepolia: one wallet pins the journal, one turns ETH taps into Uniswap v3 swaps (`COINBASE_TRADING=1`), each locked by a Coinbase policy |
 | Telegram | Bot API (command menu, inline buttons, Stars invoices); MTProto through GramJS for your own chats |
-| Tests | Vitest (419 unit tests), end-to-end scripts over the real WebSocket and a local Telegram Bot API double, and the Even Hub simulator driven with real taps |
+| Tests | Vitest (421 unit tests), end-to-end scripts over the real WebSocket and a local Telegram Bot API double, and the Even Hub simulator driven with real taps |
 | Open source | `@eyeline/conversation-kit` (MIT): speech-to-text adapters, voice separation, detection, the calm card engine and G2 text layout |
 
 **No LLM anywhere:** everything that decides is deterministic, runs without keys and is covered by tests.
@@ -101,7 +101,7 @@ The G2 app is the display and the input. Everything else runs on your own EYELIN
 
 **A live paper desk, reported whatever the result.** Its rule was fixed on Nov 26 at 07:00 UTC, before any result: the top 3 carries that clear the bar, $1,000 a leg on paper twins against live books, held until a flip or the guard.
 - **Checkable without trusting us.** Every event is hash-chained. The chain has been pinned on Base Sepolia every 15 min since Nov 27, 08:02 UTC by the wallet [`0xc05A…F005`](https://sepolia.basescan.org/address/0xc05A91031e1F580071035573dbb0485B35CDF005) ([first pin](https://sepolia.basescan.org/tx/0xca48824cc4e88606f665a6881ccec8db886e32359e260fbea6fb74a0b4810dce)). `npm run journal:proof` checks every pin with no keys; on a fresh clone it checks the [published copy](https://github.com/kaustubh76/Eyeline/tree/main/docs/proof).
-- **As of Nov 29, 09:00 UTC** (the desk keeps running): 21 pairs, net **−$140.70** (funding −$9.39, fees −$39.41, price −$91.86).
+- **As of Nov 29, 12:15 UTC** (the desk keeps running): 23 pairs, net **−$144.29** (funding −$8.49, fees −$42.42, price −$93.34).
 - **Where it went:** the EVAA liquidation, the very moment EYELINE is built for, and fees on pairs closed by flips read within minutes of a top-of-hour settlement, when one reading swings (JUP and WLFI were back to +17% and +34% APR within 20 minutes). So the product's flip card should wait for a second reading; the experiment keeps its rule. We also found, fixed and disclosed three bugs in our own experiment, without rewriting the journal ([full record](https://github.com/kaustubh76/Eyeline/blob/main/docs/BUSINESS.md#7-proof)).
 
 **Business:**
@@ -138,7 +138,7 @@ The G2 app is the display and the input. Everything else runs on your own EYELIN
 |---|---|
 | Usefulness on G2 · 30% | The leg guard: the costly moment away from a screen, which our own desk lived |
 | Read and write · 25% | One tap, both legs on two venues; a sentence becomes a framed decision |
-| Technical execution · 20% | 419 unit tests; e2e 19 checks, Telegram e2e 30, Desk e2e 17 on live books, simulator 11 + 10 |
+| Technical execution · 20% | 421 unit tests; e2e 19 checks, Telegram e2e 30, Desk e2e 17 on live books, simulator 11 + 10 |
 | UX for display and voice · 15% | Three lines at 530 px, one card at a time; *their* "trim half" never becomes your trade |
 | Business potential and safety · 10% | The Stars pilot and rebates; testnet or paper, enforced in code; an on-chain journal |
 
@@ -165,7 +165,7 @@ The G2 app is the display and the input. Everything else runs on your own EYELIN
 ## Try and verify
 
 ```bash
-npm install && npm test   # 419 unit tests
+npm install && npm test   # 421 unit tests
 npm run demo              # a meeting through the real pipeline, frame by frame (no keys)
 npm run desk              # the live funding board across 5 venues (no keys)
 npm run journal:proof     # every pin on Base Sepolia against the journal (no keys)
