@@ -128,4 +128,37 @@ describe('Lens', () => {
     await lens.setFrame(null);
     expect(lens.visible()).toEqual({});
   });
+
+  it('a card write the glasses refused is never reported as shown, even after a status update', async () => {
+    // The audit's repro: card e fails to reach the glasses, then the status line changes.
+    let t = 1000;
+    let failRebuilds = 3;
+    const ops: string[] = [];
+    const hub: HubLike = {
+      create: async () => (ops.push('create'), true),
+      rebuild: async (page) => {
+        const title = page.texts.find((x) => x.id === IDS.title)?.content;
+        if (failRebuilds > 0) return (failRebuilds--, ops.push(`rebuild FAILED ${title}`), false);
+        return (ops.push(`rebuild ${title}`), true);
+      },
+      upgrade: async (_id, _name, content) => (ops.push(`upgrade ${content}`), true),
+    };
+    const lens = new Lens(hub, [], () => {}, () => t);
+    await lens.setFrame(frame({ id: 'd', title: '▶ TRIM 50% SOL?' }));
+    expect(lens.visible()).toMatchObject({ cardId: 'd' });
+    failRebuilds = Infinity; // the glasses keep refusing card e
+    await lens.setFrame(frame({ id: 'e', title: '▶ TRIM 25% SOL?' }));
+    await lens.setStatus('● LIVE 3m');
+    t = 3000;
+    // the glasses still show d: a tap now names d, and the server refuses it as stale for e
+    expect(lens.visible()).toMatchObject({ cardId: 'd' });
+    expect(ops.filter((o) => o.startsWith('rebuild FAILED')).length).toBe(6); // 3 tries per change
+    expect(ops.some((o) => o.startsWith('upgrade'))).toBe(false); // no status-only write while e is pending
+    // once the glasses accept it, e is on the lens, timed from that write
+    failRebuilds = 0;
+    await lens.setStatus('● LIVE 4m');
+    t = 3400;
+    expect(ops.at(-1)).toBe('rebuild ▶ TRIM 25% SOL?');
+    expect(lens.visible()).toEqual({ cardId: 'e', rev: 0, shownForMs: 400 });
+  });
 });

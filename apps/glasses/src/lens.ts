@@ -152,8 +152,16 @@ export class Lens {
     if (this.shownAt.size > 50) this.shownAt.delete(this.shownAt.keys().next().value!);
   }
 
+  /**
+   * Write the desired page to the glasses. Only a write the glasses accepted
+   * counts: a failed one leaves `applied` (and the visible card) as they were,
+   * so it is written again, and a tap meanwhile names the card the wearer can
+   * really see - the server refuses it as stale instead of confirming a card
+   * that never reached the lens.
+   */
   private async flush(): Promise<void> {
     const hub = this.hub!;
+    let failures = 0;
     for (let guard = 0; guard < 20; guard++) {
       const want = this.desired;
       const had = this.applied;
@@ -169,10 +177,25 @@ export class Lens {
       } else {
         ok = await hub.upgrade(IDS.status, 'status', want.status || 'EYELINE');
       }
-      this.force = false;
-      this.applied = want;
-      if (ok) this.markShown(want.frame);
-      if (!ok && !this.created) return; // page creation failed; the phone preview still works
+      if (ok) {
+        this.force = false;
+        this.applied = want;
+        this.markShown(want.frame);
+        failures = 0;
+        continue;
+      }
+      if (!this.created) return; // page creation failed; the phone preview still works
+      if (++failures >= 3) {
+        // Give up for now; try again shortly (and on the next change).
+        this.retry ??= setTimeout(() => {
+          this.retry = null;
+          void this.kick();
+        }, 2000);
+        return;
+      }
+      await new Promise((r) => setTimeout(r, 200 * failures));
     }
   }
+
+  private retry: ReturnType<typeof setTimeout> | null = null;
 }
