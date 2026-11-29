@@ -74,6 +74,7 @@ The G2 app is the display and the input. Everything else runs on your own EYELIN
 - **The desk:** alerts, `/desk`, `/carry`, `/journal` (the day as CSV, with its Base pin), `/proof` (checks the newest pin on chain).
 - **Meetings:** `/note SOL hold above 230` shows on the lens the next time SOL comes up; `/brief`, `/book`, `/recap` with ✅ Follow-ups done and 🔕 Skip 24h check.
 - **Chats and the pilot:** messages from chats you pick, answered from the lens as you (their text never goes to an AI); `/pilot`, the $5 pilot as a 30-day Stars subscription.
+- **Tested end to end:** `npm run e2e:telegram` plays your chat against the real server and a local Bot API double: every command, notes reaching the lens, both recap buttons, the owner lock, and valid HTML in every reply (30 checks).
 
 **Gestures** (G2 temples, R1 ring and simulator alike): tap confirms · double tap cancels, and within 1.2 s stops the order · swipe changes size or view · hold dictates a reply · tap-then-hold opens the menu.
 
@@ -91,7 +92,7 @@ The G2 app is the display and the input. Everything else runs on your own EYELIN
 | Exchanges | Public APIs of Binance, Bybit, OKX, Hyperliquid and Deribit; the Hyperliquid testnet (our EIP-712 signing, checked against Hyperliquid's official vectors; `@noble/*`, `@msgpack/msgpack`); the Deribit testnet |
 | Coinbase | CDP Server Wallet v2 (`@coinbase/cdp-sdk`) on Base Sepolia: one wallet pins the journal, one turns ETH taps into Uniswap v3 swaps (`COINBASE_TRADING=1`), each locked by a Coinbase policy |
 | Telegram | Bot API (command menu, inline buttons, Stars invoices); MTProto through GramJS for your own chats |
-| Tests | Vitest (408 unit tests), end-to-end scripts over the real WebSocket, and the Even Hub simulator driven with real taps |
+| Tests | Vitest (419 unit tests), end-to-end scripts over the real WebSocket and a local Telegram Bot API double, and the Even Hub simulator driven with real taps |
 | Open source | `@eyeline/conversation-kit` (MIT): speech-to-text adapters, voice separation, detection, the calm card engine and G2 text layout |
 
 **No LLM anywhere:** everything that decides is deterministic, runs without keys and is covered by tests.
@@ -137,7 +138,7 @@ The G2 app is the display and the input. Everything else runs on your own EYELIN
 |---|---|
 | Usefulness on G2 · 30% | The leg guard: the costly moment away from a screen, which our own desk lived |
 | Read and write · 25% | One tap, both legs on two venues; a sentence becomes a framed decision |
-| Technical execution · 20% | 408 unit tests; e2e 19 checks, Desk e2e 17 on live books, simulator 11 + 10 |
+| Technical execution · 20% | 419 unit tests; e2e 19 checks, Telegram e2e 30, Desk e2e 17 on live books, simulator 11 + 10 |
 | UX for display and voice · 15% | Three lines at 530 px, one card at a time; *their* "trim half" never becomes your trade |
 | Business potential and safety · 10% | The Stars pilot and rebates; testnet or paper, enforced in code; an on-chain journal |
 
@@ -159,15 +160,16 @@ The G2 app is the display and the input. Everything else runs on your own EYELIN
 | Binance testnet only | HL paper on the live mainnet book, Coinbase swaps on Base Sepolia, and four testnets | Bybit refuses this account (10024); binance.com is unreachable here |
 | A Claude gist via OpenRouter | A deterministic gist | No model, no key |
 | Tracks 03 + 04, $15 and $99 plans | Tracks 03 + 01 + Best Telegram, the $5 pilot | Chosen during the week |
-| One verify script | `e2e` (19 checks), `e2e:sim` (11), `e2e:desk` (17–18) | The real protocol and the real glasses runtime |
+| One verify script | `e2e` (19 checks), `e2e:telegram` (30), `e2e:sim` (11), `e2e:desk` (17–18) | The real protocol, the real bot and the real glasses runtime |
 
 ## Try and verify
 
 ```bash
-npm install && npm test   # 408 unit tests
+npm install && npm test   # 419 unit tests
 npm run demo              # a meeting through the real pipeline, frame by frame (no keys)
 npm run desk              # the live funding board across 5 venues (no keys)
 npm run journal:proof     # every pin on Base Sepolia against the journal (no keys)
+npm run e2e:telegram      # the Telegram bot end to end against a local Bot API double (30 checks, no keys)
 ```
 
 **Limitations:** from our network, Bybit refuses this account's orders (10024), OKX doesn't answer and binance.com only sometimes, so they trade on paper; we never route around a block. Paper twins don't model queue position or partial fills, and testnet funding is synthetic, so funding is booked from mainnet settlements. A G2 app shows nothing while in the background (feature request 3).
