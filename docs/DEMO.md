@@ -15,8 +15,9 @@ The jury scores usefulness (30%), read & write (25%), execution (20%), display/v
 3. **Telegram:** set the bot token and send `/start` once. Have `/desk`, `/journal`, `/proof` and `/pilot` ready to show.
 4. **Paper desk:** keep the paper desk running since day one, through `npm run desk:run -- --experiment 3 --usd 1000` or the server itself. Stop `desk:run` before starting the server so the server owns the desk. Its numbers are the "+$X today" in shot 1.
 5. **Start the stack:** run `npm run dev:server`, `npm run dev:glasses` and `npm run sim`, then pair once. Leave `npm run journal:anchor -- --watch` running: a tap on the journal card asks it to pin now (without it, the server pins by itself). Arrange the simulator on the left and Telegram desktop on the right.
-6. **Dry run:** `npm run e2e:desk` (17 checks, 18 when a live carry clears the bar) and `node apps/glasses/scripts/sim-desk.mjs` (10 checks). Both end by pinning their throwaway journal with a separate demo wallet; create it once with `npm run wallet:setup -- --demo`.
-7. **Keep the simulator window visible.** macOS pauses hidden web views.
+6. **Open the simulator from your own Terminal** (`npm run sim`). macOS gives a simulator started by another app's process no microphone, only silence; the lens then says `MIC IS SILENT` 6 s into a conversation. If it does: System Settings → Privacy & Security → Microphone → Terminal on, and reopen.
+7. **Dry run:** `npm run e2e:desk` (17 checks, 18 when a live carry clears the bar) and `node apps/glasses/scripts/sim-desk.mjs` (10 checks). Both end by pinning their throwaway journal with a separate demo wallet; create it once with `npm run wallet:setup -- --demo`.
+8. **Keep the simulator window visible.** macOS pauses hidden web views.
 
 ## Shot list
 
@@ -56,7 +57,7 @@ Menu → **Cafe demo**. It shows:
 3. `Q: your SOL?`
 4. "I'll trim half my SOL", which becomes `▶ TRIM 50% SOL?`; tap, and `DONE`
 5. the recap
-6. the follow-up DM, sent as you on Telegram
+6. the follow-up DM, sent as you on Telegram (needs your own Telegram account: `TELEGRAM_API_ID/HASH` in `.env`, then `npm run telegram:login`; without it the recap still arrives from the bot)
 
 **To make the ETH long a real swap**, before recording:
 
@@ -65,6 +66,6 @@ npm run testnet:seed reset
 COINBASE_TRADING=1 DEMO_EXCHANGE=live npm run dev:server
 ```
 
-The café demo's ETH long ("I'm going long ETH here, stop at …") is then a real Base Sepolia swap from the Coinbase trading wallet: the lens shows `$5 Coinbase wallet | stop …`, then `swap | Coinbase wallet | stop …`, then the tx on the DONE card (`Coinbase wallet | tx 0x…`, `stop … set | EYELINE watches it`), and the recap carries the basescan link. The wallet holds 150.17 test USDC and 0.033 ETH (Nov 29). A tap that finds the pool drifted moves it back first, which wraps some of that ETH (0.042 on Nov 29, after four of the bot's buys); top up Base Sepolia ETH at the wallet's address if `npm run trader:status` asks for it.
+The café demo's ETH long ("I'm going long ETH here, stop at …") is then a real Base Sepolia swap from the Coinbase trading wallet: the lens shows `$5 Coinbase wallet | stop …`, then `swap | Coinbase wallet | stop …`, then the tx on the DONE card (`Coinbase wallet | tx 0x…`, `stop … set | EYELINE watches it`), and the recap carries the basescan link. The wallet holds 201.02 test USDC and 0.105 ETH for gas (Nov 29, 16:25 UTC). A tap that finds the pool drifted moves it back first, which wraps some of that ETH (0.042 on Nov 29, after four of the bot's buys); top up Base Sepolia ETH at the wallet's address if `npm run trader:status` asks for it.
 
 `npm run e2e:sim` drives it automatically.
