@@ -194,6 +194,11 @@ export class FundingBoard {
     return this.shocks.size > 0;
   }
 
+  /** DEMO ONLY: is this coin's price scripted right now? */
+  isShocked(symbol: string): boolean {
+    return this.shocks.has(symbol);
+  }
+
   private maybeRecordHistory(): void {
     const dir = this.o.historyDir;
     const now = this.now();

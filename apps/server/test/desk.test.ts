@@ -2,7 +2,7 @@ import { existsSync, mkdtempSync, readFileSync, utimesSync, writeFileSync } from
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { FundingBoard } from '../src/desk/board.js';
 import { aprPct, bestCarry, cardWorthy, DEFAULT_PARAMS, evaluate, hourly, rankHedgeVenues, realizedAprPct, scan, walk, withBooks } from '../src/desk/carry.js';
 import { PaperBook, PaperVenue, liqEstimate } from '../src/desk/paper.js';
@@ -19,6 +19,10 @@ import { HlPublic, HyperliquidFeed, hlCoin } from '../src/desk/venues/hyperliqui
 import { OkxFeed } from '../src/desk/venues/okx.js';
 import { Journal, journalCsv, verifyLines } from '../src/journal.js';
 import { Store } from '../src/store.js';
+import { carryReport } from '../src/desk/telegram.js';
+import { registerJournalBot } from '../src/journal-bot.js';
+import type { AnchorService } from '../src/anchor-service.js';
+import type { TelegramBot } from '../src/integrations/telegram-bot.js';
 
 const FX = join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'desk');
 const fx = (name: string) => readFileSync(join(FX, name), 'utf8');
@@ -661,6 +665,25 @@ describe('paper liquidation and the experiment rule', () => {
     expect(journal.read().find((e) => e.event === 'experiment' && e.data?.['exit'])?.reason).toBe('flip');
   });
 
+  it("the desk demo's scripted shock never closes or opens an experiment pair in that coin", async () => {
+    const { board, journal, desk } = deskRig();
+    await board.refresh();
+    const st = desk.startExperiment(3, 200);
+    const o = await desk.exec.open(carryFor(), 200, { clientId: 'exp3', actor: 'cli', tag: st.tag });
+    if (!o.ok) throw new Error(o.error);
+    board.setDemoShock('SOL', 1.25); // the short leg ~6% from liquidation: urgent, on a scripted price
+    await desk.tick();
+    let p = desk.pairs.get(o.pair.id)!;
+    expect(p.status).toBe('open');
+    expect(p.short.qty).toBe(o.pair.short.qty);
+    expect(journal.read().some((e) => e.event === 'experiment' && e.data?.['exit'])).toBe(false);
+    board.setDemoShock('SOL', 1); // the real market again: nothing to exit on
+    await desk.tick();
+    p = desk.pairs.get(o.pair.id)!;
+    expect(p.status).toBe('open');
+    expect(desk.pairs.all().filter((x) => x.tag === st.tag && x.symbol === 'SOL')).toHaveLength(1);
+  });
+
   it('catches a wick between samples from mark-price candles, and takes back funding booked after it', async () => {
     const { feeds, board, journal, desk } = deskRig();
     await board.refresh();
@@ -734,5 +757,31 @@ describe('journal with two writers (server + desk:run)', () => {
     expect(j.append({ event: 'offered', actor: 'lens' }).seq).toBe(1);
     expect(existsSync(lock)).toBe(false);
     expect(j.days()).toEqual([day]); // the lock file is not a journal day
+  });
+});
+
+describe('the Desk in Telegram', () => {
+  it('/carry is valid Telegram HTML: no bare < or > outside its tags (Telegram drops the whole reply otherwise)', () => {
+    const text = carryReport([carryFor()], 200);
+    expect(text).toMatch(/net ≥ 15% APR and breakeven ≤ 72 h/);
+    expect(text.replace(/<\/?(b|i|code)>|<a href="[^"]*">|<\/a>/g, '')).not.toMatch(/[<>]/);
+  });
+
+  it('/proof says "Checking..." before its result, even when the result is instant', async () => {
+    const d = mkdtempSync(join(tmpdir(), 'eyeline-proof-'));
+    const commands = new Map<string, (args: string) => Promise<string | void>>();
+    const sent: string[] = [];
+    const bot = {
+      onCommand: (n: string, h: (args: string) => Promise<string | void>) => commands.set(n, h),
+      send: async (text: string) => (sent.push(text), 1),
+      sendDocument: async () => undefined,
+    } as unknown as TelegramBot;
+    const anchors = { status: () => ({ mode: 'journal', today: { pinned: 0 }, everyMin: 15 }) } as unknown as AnchorService;
+    const rpc = { call: async () => { throw new Error('no chain call for a journal with no anchors'); } };
+    registerJournalBot(bot, new Journal(d), anchors, { log: () => undefined, rpc });
+    expect(await commands.get('proof')!('')).toBeUndefined();
+    await vi.waitFor(() => expect(sent).toHaveLength(2));
+    expect(sent[0]).toMatch(/^Checking the journal against Base Sepolia/);
+    expect(sent[1]).toMatch(/^No anchors yet/);
   });
 });

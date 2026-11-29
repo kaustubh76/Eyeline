@@ -522,10 +522,11 @@ describe('status, the quick check and Telegram', () => {
       sendDocument: async (_name: string, _csv: string, caption?: string) => void captions.push(caption ?? ''),
     } as unknown as TelegramBot;
     registerJournalBot(bot, w.journal(w.realDir), s, { log: () => undefined, rpc: w.chain.rpc });
-    expect(await commands.get('proof')!('')).toMatch(/^Checking the journal against Base Sepolia/);
-    await vi.waitFor(() => expect(sent).toHaveLength(1));
-    expect(sent[0]).toMatch(/Journal proof: OK/);
-    expect(sent[0]).toMatch(/1 is a listed anchor, nothing else/);
+    expect(await commands.get('proof')!('')).toBeUndefined();
+    await vi.waitFor(() => expect(sent).toHaveLength(2));
+    expect(sent[0]).toMatch(/^Checking the journal against Base Sepolia/);
+    expect(sent[1]).toMatch(/Journal proof: OK/);
+    expect(sent[1]).toMatch(/1 is a listed anchor, nothing else/);
     await commands.get('journal')!('');
     expect(captions[0]).toMatch(/Pinned on Base Sepolia \(testnet\) by EYELINE's Coinbase wallet: today's entries 1-2 pinned, latest <a href="https:\/\/sepolia\.basescan\.org\/tx\/0x[0-9a-f]+">block 1,000<\/a>\./);
   });
@@ -549,8 +550,9 @@ describe('status, the quick check and Telegram', () => {
       },
     };
     registerJournalBot(bot, w.journal(w.realDir), s, { log: () => undefined, rpc: down });
-    expect(await commands.get('proof')!('')).toMatch(/^Checking the journal against Base Sepolia/);
-    await vi.waitFor(() => expect(sent).toHaveLength(1));
-    expect(sent[0]).toMatch(/^Couldn't reach Base Sepolia \(fetch failed\)\. .*try \/proof again in a minute\.$/);
+    expect(await commands.get('proof')!('')).toBeUndefined();
+    await vi.waitFor(() => expect(sent).toHaveLength(2));
+    expect(sent[0]).toMatch(/^Checking the journal against Base Sepolia/);
+    expect(sent[1]).toMatch(/^Couldn't reach Base Sepolia \(fetch failed\)\. .*try \/proof again in a minute\.$/);
   });
 });

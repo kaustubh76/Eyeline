@@ -28,7 +28,7 @@ export function carryReport(list: Awaited<ReturnType<Desk['opportunities']>>, si
         `   short ${VENUE_LABEL[c.short.venue]} ${signedPct(per8hPct(c.short.hourly))}/8h | long ${VENUE_LABEL[c.long.venue]} ${signedPct(per8hPct(c.long.hourly))}/8h | ${escapeHtml(c.short.source)} ${when(c.short.at)}, ${escapeHtml(c.long.source)} ${when(c.long.at)}`,
     );
   }
-  lines.push('', '● clears the lens bar: net >= 15% APR and breakeven <= 72 h. Data, not advice: nothing trades without your tap on the lens.');
+  lines.push('', '● clears the lens bar: net ≥ 15% APR and breakeven ≤ 72 h. Data, not advice: nothing trades without your tap on the lens.');
   return lines.join('\n');
 }
 

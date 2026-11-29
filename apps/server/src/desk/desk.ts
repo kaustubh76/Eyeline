@@ -295,6 +295,8 @@ export class Desk {
     for (const h of hs) {
       const p = h.pair;
       if (p.tag !== st.tag || p.status === 'closed') continue;
+      // The desk demo's scripted shock is not the market: the experiment neither exits nor books on it.
+      if (this.board.isShocked(p.symbol)) continue;
       const reason = p.status === 'unhedged' ? 'one leg left' : h.level === 'urgent' ? 'guard' : h.flipped ? 'flip' : null;
       if (!reason) continue;
       const legs = [p.short, p.long].filter((l) => l.qty > 0);
@@ -404,7 +406,7 @@ export class Desk {
     const want = st.n - open.length;
     if (want <= 0) return;
     const { chosen, considered } = await this.selectExperiment(st.n + open.length, st.usd);
-    const fresh = chosen.filter((c) => !open.some((p) => p.symbol === c.symbol)).slice(0, want);
+    const fresh = chosen.filter((c) => !open.some((p) => p.symbol === c.symbol) && !this.board.isShocked(c.symbol)).slice(0, want);
     if (!fresh.length) {
       this.o.log?.(`desk: experiment check - nothing passes the rule yet (best: ${considered.slice(0, 2).map((c) => `${c['symbol']} ${c['netAprPct']}%`).join(', ') || 'none'})`);
       return;

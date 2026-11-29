@@ -53,8 +53,11 @@ export function registerJournalBot(bot: TelegramBot, journal: Journal, anchors: 
   });
   bot.onCommand('proof', async () => {
     // Updates are handled one at a time (and a Stars checkout must be answered within 10 s):
-    // answer now, send the result when the chain has answered.
-    void proofText({ dir: journal.dir, rpc, status: anchors.status() })
+    // answer now, then send the result when the chain has answered - in that order, even when
+    // the result is instant ("No anchors yet").
+    void bot
+      .send('Checking the journal against Base Sepolia...')
+      .then(() => proofText({ dir: journal.dir, rpc, status: anchors.status() }))
       .then((r) => bot.send(r.text, r.url ? [[{ text: 'View on BaseScan', url: r.url }]] : undefined))
       .catch((e: unknown) => {
         const why = (e as Error).message;
@@ -62,6 +65,5 @@ export function registerJournalBot(bot: TelegramBot, journal: Journal, anchors: 
         // Never leave the chat at "Checking...".
         return bot.send(`Couldn't reach Base Sepolia (${escapeHtml(why.slice(0, 120))}). Nothing is wrong with the journal for that; try /proof again in a minute.`).catch(() => undefined);
       });
-    return 'Checking the journal against Base Sepolia...';
   });
 }
