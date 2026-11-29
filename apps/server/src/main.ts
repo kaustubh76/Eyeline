@@ -13,13 +13,15 @@ import { escapeHtml } from './integrations/telegram-bot.js';
 import { MENU, registerMeetingBot } from './meeting-bot.js';
 import { Pairing } from './pairing.js';
 import { Registry } from './registry.js';
-import { buildServices } from './services.js';
+import { buildServices, preloadCoinbaseSdk } from './services.js';
 import { parseClient } from './validate.js';
 import type { Wearer } from './wearer.js';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
 const log = (m: string) => console.log(`[eyeline] ${m}`);
 
+// First, while nothing is in flight: the Coinbase SDK blocks the event loop for seconds while it loads.
+await preloadCoinbaseSdk(config, log);
 const services = await buildServices(config, root, log);
 const pairing = new Pairing(services.store, config.pairCode);
 const registry = new Registry(services);

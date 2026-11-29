@@ -35,7 +35,7 @@ import { DeribitTestnet } from './exchange/deribit.js';
 import { Journal } from './journal.js';
 import { AnchorService } from './anchor-service.js';
 import { publicRpc } from './integrations/base-sepolia.js';
-import { realCdp, walletEnv } from './integrations/coinbase-wallet.js';
+import { realCdp, walletEnv, type WalletEnv } from './integrations/coinbase-wallet.js';
 
 export interface Services {
   config: Config;
@@ -85,6 +85,40 @@ export interface VoiceService {
 }
 
 const COIN_WORDS = ASSETS.flatMap((a) => [...a.aliases, ...(a.ambiguous ?? [])]).filter((w) => w.length > 3);
+
+/**
+ * Whether the server will load the Coinbase SDK at boot: the journal pin (the
+ * same mode checks as AnchorService) or the trading wallet (COINBASE_TRADING=1).
+ */
+export function coinbaseSdkAtBoot(config: Config, env: NodeJS.ProcessEnv = process.env): boolean {
+  const keys = (w: WalletEnv) => Boolean(w.keyId && w.keySecret && w.walletSecret);
+  const anchor = walletEnv(env);
+  // Demo pins run only in mock mode, journal pins never.
+  const pins = anchor.anchor !== 'off' && keys(anchor) && (anchor.anchor === 'demo') === config.forceMock;
+  const trades = config.coinbaseTrading.enabled && !config.forceMock && keys(walletEnv({ ...env, JOURNAL_ANCHOR: 'journal' }));
+  return pins || trades;
+}
+
+/**
+ * Loading the Coinbase SDK blocks the event loop for 4-8 s (measured under
+ * tsx), longer than every market and desk timeout, so whatever is in flight
+ * meanwhile times out: the desk's first board came up with every venue down.
+ * The server calls this before it opens any connection; the journal pin and the
+ * trading wallet then find the SDK loaded (both still import it lazily).
+ */
+export async function preloadCoinbaseSdk(config: Config, log: (m: string) => void): Promise<void> {
+  if (!coinbaseSdkAtBoot(config)) return;
+  // The SDK reads these on every call; realCdp sets them too.
+  process.env['DISABLE_CDP_USAGE_TRACKING'] = 'true';
+  process.env['DISABLE_CDP_ERROR_REPORTING'] = 'true';
+  const t = Date.now();
+  try {
+    await import('@coinbase/cdp-sdk');
+    log(`coinbase: SDK loaded in ${((Date.now() - t) / 1000).toFixed(1)} s, before any connection opened`);
+  } catch (e) {
+    log(`coinbase: SDK did not load (${(e as Error).message})`);
+  }
+}
 
 export async function buildServices(config: Config, rootDir: string, log: (m: string) => void = console.log): Promise<Services> {
   const dataDir = join(rootDir, 'data');
