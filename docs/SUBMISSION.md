@@ -45,7 +45,7 @@ Crypto professionals who hedge or run carry across exchanges: small desks, fund 
   - "Funding on SOL is crazy" is checked against every live venue, naming them.
   - Your own "trim half my SOL" becomes a framed decision.
   - The recap and the follow-up DM go out on Telegram, as you.
-- **Telegram (read-only for money):** desk alerts, `/desk`, `/carry`, `/journal` (CSV and its Base pin), `/proof` (checks the newest anchor on chain), and `/pilot`, the $5 pilot as a 30-day Telegram Stars subscription.
+- **Telegram (read-only for money):** desk alerts, `/desk`, `/carry`, `/journal` (CSV and its Base pin), `/proof` (checks the newest anchor on chain), and `/pilot`, the $5 pilot as a 30-day Telegram Stars subscription. For meetings: `/note SOL hold above 230` (the lens shows it the next time SOL comes up), `/notes`, `/brief`, `/recap`, `/book` with size and liq, `/help`, all in Telegram's command menu; every recap has ✅ Follow-ups done and 🔕 Skip 24h check.
 
 ## Business
 
@@ -64,6 +64,8 @@ Crypto professionals who hedge or run carry across exchanges: small desks, fund 
 - **The Coinbase trading wallet:** ETH taps can execute as real Base Sepolia (testnet) swaps from a separate Coinbase server wallet, `eyeline-trader` [`0xda00…696c`](https://sepolia.basescan.org/address/0xda00a36db347a2d3d4698D8ee48e5caCD1bD696c), only with `COINBASE_TRADING=1`. A Coinbase policy lets it call only the Uniswap router, approve that router on test USDC/WETH, wrap at most 0.05 test ETH, and sign nothing. Coinbase's rules can't see the swap's recipient inside the router's struct, so EYELINE's code always pays the wallet itself, and a test fails if it doesn't. Testnet pools drift (a bot buys 20 USDC of WETH from this one about every 3 hours): a tap that finds the pool more than 5% from the live price first moves it back with one swap of the wallet's own test funds, then trades (Nov 29: 2,429 → 1,644 with the market at 1,643, then the buy filled at 1,645.42), and `npm run trader:align` does the same by hand. The WETH that moving the pool leaves behind is kept apart from your position. Buys are capped at $5 (`COINBASE_MAX_USD`); Base has no stop orders, so the server watches the stop every minute and sells when the market crosses it (while the server runs). The journal's wallet and the demo wallet never trade.
 - **Both legs or none:** the second leg fails, so the first is unwound; the unwind fails too, so `UNHEDGED` goes to the lens and Telegram, never silently.
 - **The guard never trades by itself. Telegram never trades.** A tap executes only the exact card (id + revision) the wearer saw for ≥ 400 ms, with a 1.2 s cancel window. Legs are capped at $500 each.
+- **A rule check on every decision:** every OPEN and TRIM/CLOSE card shows `within rules` or `BLOCKED:` with the reason (symbol, max size, daily loss from `ALLOWED_SYMBOLS`, `MAX_NOTIONAL_USD`, `DAILY_LOSS_LIMIT_USD`), a blocked card has nothing to tap, and the server checks again at execution. Trims and closes are never blocked.
+- **One action at a time:** while an order is in its cancel window or on its way, another executing tap is refused, so the double tap always cancels the pending one.
 - **No verdicts from synthetic or stale data.**
 - **Decision journal:** every offer, tap, refusal, cancel, fill, unwind, guard and funding settlement goes into a SHA-256 hash chain that `npm run journal:verify` checks. It stores only the wearer's own words. Heads are pinned on Base Sepolia every 15 min (when the journal changed), so a regenerated day fails `npm run journal:proof`. The wallet is locked by a Coinbase policy to 0 ETH self-sends on Base Sepolia (payments and signatures rejected). The server pins its own journal, or asks the watcher to; the lens shows it (tap the Desk view, then tap to pin now).
 - **Privacy:** audio is never stored. Your voiceprint is numbers only, on your own server. Telegram content never goes to an AI.
@@ -72,7 +74,7 @@ Crypto professionals who hedge or run carry across exchanges: small desks, fund 
 
 TypeScript monorepo: G2 plugin (Even Hub SDK 0.0.16), Node server, MIT-licensed `@eyeline/conversation-kit`.
 
-- **366 unit tests** (kit 98, glasses 15, server 253):
+- **405 unit tests** (kit 108, glasses 17, server 280):
   - Hyperliquid's official signing vectors
   - the carry math across 1 h, 4 h, 8 h and continuous funding
   - both-legs-or-none with refusing venues
@@ -80,10 +82,27 @@ TypeScript monorepo: G2 plugin (Even Hub SDK 0.0.16), Node server, MIT-licensed 
   - every desk card fitting 530 px of the G2 font
   - journal tamper detection
   - the voice truth table
-- **15-check end-to-end** over the real WebSocket, including a dropped connection resumed mid-conversation.
+  - the pre-trade rule check and one action at a time
+- **19-check end-to-end** over the real WebSocket, including the rule line on every decision, a double tap that cancels inside the window, and a dropped connection resumed mid-conversation.
 - **17-check Desk end-to-end** on live order books: decision, both fills, guard, trim both, the journal verifying, and it ends with the journal pinned on Base Sepolia (by a separate demo wallet) and checked by `journal:proof`.
 - **Runs on the real glasses runtime in the Even Hub simulator**, with real taps: 11 checks for the café meeting, 10 for the Desk demo through the journal pin.
 - **A reproducible voice-separation evaluation** (`docs/VOICE.md`).
+
+## Built versus the original spec
+
+| Original spec | Built | Why |
+|---|---|---|
+| Lens lines of 32 ASCII characters | lines fitted to 530 px of the G2 font, with glyphs verified on G2 (`▶ ▼ ●`) | measured on the real font, so cards use the whole width |
+| `CALL` / `FAILED` / "SENDING in 3s" | `OPEN …?` / `NOT SENT` / `SENDING` with a 1.2 s cancel | the documented cancel window; a double tap still cancels |
+| First voice = you, a Swap button, diarization | your enrolled voiceprint | 186 of 192 sentences right with perfect transcripts and 59 of 59 through local Whisper, on synthesized voices (`docs/VOICE.md`) |
+| Binance testnet only | HL paper on the live mainnet book, the Coinbase wallet (Base Sepolia swaps), and the Hyperliquid, Bybit, Binance and Deribit testnets | Bybit refuses this account's orders (10024) and binance.com is unreachable here; every venue sits behind one interface |
+| Claude gist via OpenRouter | a deterministic gist | no model in the loop, no key needed |
+| Tracks 03 + 04, $15 and $99 plans | Tracks 03 + 01 and Best Telegram integration, the $5 pilot | chosen during the build week |
+| One verify script | `npm run e2e` (19 checks), `npm run e2e:sim` (11), `npm run e2e:desk` (17) | each runs on the real protocol or the real glasses runtime |
+
+## What existed before Nov 23
+
+Nothing in this repository: all code was written during the build week. The open-source libraries, Even Realities' packages and the models it uses are listed in the README ("What existed before Nov 23").
 
 ## Feature requests (up to 5)
 
@@ -96,6 +115,7 @@ TypeScript monorepo: G2 plugin (Even Hub SDK 0.0.16), Node server, MIT-licensed 
 ## Links
 
 - Repository: https://github.com/kaustubh76/Eyeline (README → "Try it")
+- Setup, no keys: `npm install` · `npm test` · `npm run demo`
 - Business case: `docs/BUSINESS.md`
 - Demo video: _add link_
 - Package: `apps/glasses/eyeline.ehpk` built with `npm run pack` (optional)
