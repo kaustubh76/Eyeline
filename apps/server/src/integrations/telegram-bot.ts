@@ -72,6 +72,27 @@ export type PaymentHandler = (p: StarsPayment, from: { id?: number; name?: strin
 export type PreCheckoutHandler = (q: { currency: string; total: number; payload: string; fromId: number }) => string | void;
 
 export type CommandHandler = (args: string) => Promise<string | void>;
+
+/** One line of the command menu, the /start text and /help (all three from one list, one order). */
+export interface MenuCommand {
+  command: string;
+  description: string;
+  /** How /start and /help show it, e.g. "mute 30"; defaults to the command. */
+  usage?: string;
+}
+
+/** Until the server sets the full list (setMenu), /start and /help show these. */
+const DEFAULT_MENU: MenuCommand[] = [
+  { command: 'book', description: 'your positions' },
+  { command: 'desk', description: 'your carry pairs: funding, PnL, distance to liquidation' },
+  { command: 'carry', description: 'the best funding carries across Binance, Bybit, OKX, Hyperliquid, Deribit' },
+  { command: 'journal', description: "today's decision record (CSV, hash-chained, pinned on Base)" },
+  { command: 'proof', description: "check the journal's newest pin on Base Sepolia" },
+  { command: 'pilot', description: 'join the $5/month pilot (Telegram Stars)' },
+  { command: 'last', description: 'the last recap' },
+  { command: 'mute', description: 'quiet cues for 30 min', usage: 'mute 30' },
+  { command: 'forget', description: 'delete stored recaps (/forget voice: your voiceprint, /forget all: both)' },
+];
 export type CallbackHandler = (data: string, messageId: number | undefined) => Promise<string | void>;
 
 export interface TelegramBotOptions {
@@ -131,6 +152,35 @@ export class TelegramBot {
 
   onCommand(name: string, h: CommandHandler): void {
     this.commands.set(name, h);
+  }
+
+  private menu: MenuCommand[] = DEFAULT_MENU;
+
+  /**
+   * The command menu Telegram shows (setMyCommands), and the /start and /help
+   * text, from one list in one order. Only commands with a handler (and help)
+   * are listed; /start isn't (Telegram shows it anyway).
+   */
+  async setMenu(list: MenuCommand[]): Promise<void> {
+    this.menu = list.filter((c) => c.command === 'help' || this.commands.has(c.command));
+    await this.call('setMyCommands', { commands: this.menu.map((c) => ({ command: c.command, description: c.description.slice(0, 256) })) }).catch((e: unknown) =>
+      this.o.log?.(`telegram: setMyCommands: ${(e as Error).message}`),
+    );
+  }
+
+  /** The command list as /start and /help show it. */
+  helpText(): string {
+    return this.menu.map((c) => `/${c.usage ?? c.command} - ${escapeHtml(c.description)}`).join('\n');
+  }
+
+  /** Redraw a message's buttons only (e.g. after one was pressed). */
+  async editButtons(messageId: number, buttons: InlineButton[][]): Promise<void> {
+    if (!this.chatId) return;
+    await this.call('editMessageReplyMarkup', {
+      chat_id: this.chatId,
+      message_id: messageId,
+      reply_markup: { inline_keyboard: buttons.map((row) => row.map((b) => (b.url ? { text: b.text, url: b.url } : { text: b.text, callback_data: (b.data ?? '').slice(0, 64) }))) },
+    }).catch((e: unknown) => this.o.log?.(`telegram: editMessageReplyMarkup: ${(e as Error).message}`));
   }
 
   /** Handle callback_data starting with `prefix:`. */
@@ -262,25 +312,20 @@ export class TelegramBot {
         this.persist();
         this.o.log?.(`Telegram linked to chat ${chat}`);
       }
+      await this.send(['<b>EYELINE is linked.</b>', 'Recaps of your conversations land here, with one-tap follow-ups.', '', this.helpText()].join('\n'));
+      return;
+    }
+    if (chat !== this.chatId) return;
+    if (cmd === 'help') {
       await this.send(
         [
-          '<b>EYELINE is linked.</b>',
-          'Recaps of your conversations land here, with one-tap follow-ups.',
+          '<b>EYELINE</b> keeps your book honest in a conversation: what you say becomes a decision you confirm with a tap, what they say is checked against live data, and the recap lands here.',
           '',
-          '/book - your positions',
-          '/desk - your carry pairs: funding, PnL, distance to liquidation',
-          '/carry - the best funding carries across Binance, Bybit, OKX, Hyperliquid, Deribit',
-          '/journal - today\'s decision record (CSV, hash-chained, pinned on Base)',
-          '/proof - check the journal\'s newest pin on Base Sepolia',
-          '/pilot - join the $5/month pilot (Telegram Stars)',
-          '/last - the last recap',
-          '/mute 30 - quiet cues for 30 min',
-          '/forget - delete stored recaps (/forget voice: your voiceprint, /forget all: both)',
+          this.helpText(),
         ].join('\n'),
       );
       return;
     }
-    if (chat !== this.chatId) return;
     const h = this.commands.get(cmd);
     const reply = h ? await h(rest.join(' ')).catch((e) => `Failed: ${escapeHtml((e as Error).message)}`) : `Unknown command /${escapeHtml(cmd)}`;
     if (reply) await this.send(reply);

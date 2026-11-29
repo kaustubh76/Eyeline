@@ -58,6 +58,8 @@ export interface Recap {
   theirCalls: string[];
   questions: string[];
   followups: RecapFollowup[];
+  /** "✅ Follow-ups done" was pressed: the 24 h check leaves them out. */
+  followupsDone?: boolean;
   unconfirmed: string[];
   bookmarks: string[];
   /** Draft for the person you met, ready to send with one tap. */
@@ -268,7 +270,7 @@ export function followupHtml(r: Recap, quotesNow: Map<string, Quote | null>): st
     if (!now) continue;
     lines.push(`• ${sym}: ${fmtPrice(then)} -> ${fmtPrice(now)} (${fmtPct(((now - then) / then) * 100)}) since you discussed it`);
   }
-  const open = r.followups.filter((f) => f.owner !== 'them');
+  const open = r.followupsDone ? [] : r.followups.filter((f) => f.owner !== 'them');
   if (lines.length === 0 && open.length === 0) return null;
   return [
     `<b>Since: ${escapeHtml(r.title)}</b>`,

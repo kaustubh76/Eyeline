@@ -3,13 +3,14 @@ import { networkInterfaces } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { WebSocketServer, type WebSocket } from 'ws';
-import { fmtPct, fmtPrice, ROLE_OF_BYTE, type ToGlasses } from '@eyeline/conversation-kit';
+import { ROLE_OF_BYTE, type ToGlasses } from '@eyeline/conversation-kit';
 import { config } from './config.js';
 import { loadDemo, runDemo } from './demo.js';
 import { describeAnchoring } from './anchor-service.js';
 import { registerDeskBot } from './desk/telegram.js';
 import { registerJournalBot } from './journal-bot.js';
 import { escapeHtml } from './integrations/telegram-bot.js';
+import { MENU, registerMeetingBot } from './meeting-bot.js';
 import { Pairing } from './pairing.js';
 import { Registry } from './registry.js';
 import { buildServices } from './services.js';
@@ -76,15 +77,15 @@ services.tgUser?.onMessage((m) => {
 
 if (services.bot) {
   const bot = services.bot;
-  bot.onCommand('book', async () => {
-    const ps = await services.exchange.getPositions();
-    if (!ps.length) return `<b>Book</b> (${escapeHtml(services.exchange.venue)})\nflat`;
-    return [`<b>Book</b> (${escapeHtml(services.exchange.venue)})`, ...ps.map((p) => `• ${p.symbol} ${p.side.toUpperCase()}${p.leverage ? ` ${p.leverage}x` : ''} ${fmtPct(p.pnlPct)} | entry ${fmtPrice(p.entry)} | mark ${fmtPrice(p.mark)}`)].join('\n');
-  });
-  bot.onCommand('last', async () => {
-    const r = services.recaps[services.recaps.length - 1];
-    if (!r) return 'No recaps yet.';
-    return [`<b>${escapeHtml(r.title)}</b>`, ...r.gist.map((g) => `• ${escapeHtml(g)}`)].join('\n');
+  // /book /last /recap /brief /note /notes and the recap's Follow-ups done / Skip 24h buttons.
+  registerMeetingBot(bot, {
+    exchange: () => services.exchange,
+    notes: services.notes,
+    recaps: services.recaps,
+    store: services.store,
+    nudges: services.nudges,
+    brief: () => ({ agenda: services.agenda, notes: services.notes, positions: services.exchange, recaps: () => services.recaps, telegram: services.tgUser }),
+    canSendFollowup: (r) => Boolean(services.tgUser?.ready && r.counterpart?.telegram),
   });
   bot.onCommand('mute', async (args) => {
     const minutes = Math.min(240, Math.max(1, Number(args) || 30));
@@ -122,6 +123,8 @@ if (services.bot) {
   });
   if (services.desk) registerDeskBot(bot, services.desk, services.journal, services.store, { pilotStars: config.pilot.stars, log });
   registerJournalBot(bot, services.journal, services.anchors, { log });
+  // The command menu (and the /start and /help text): only commands that now have a handler.
+  void bot.setMenu(MENU);
   // Poll only now that every handler exists: an early /book or button tap is never "unknown".
   bot.start();
   void bot.webhookUrl().then((url) => url && log(`telegram bot: a webhook is set (${new URL(url).host}), so polling gets no updates - remove it with deleteWebhook or use another bot`), () => undefined);

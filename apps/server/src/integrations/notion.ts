@@ -1,4 +1,5 @@
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { dirname } from 'node:path';
 import type { NotesProvider } from '@eyeline/conversation-kit';
 import { fetchJson } from '../http.js';
 
@@ -69,9 +70,13 @@ export class Notion {
 }
 
 /**
- * Your notes: Notion when connected, else data/notes.json. Local entries are
- * either a line ("SOL": "your thesis...") or a person
- * ("Rahul": { "note": "...", "telegram": "@rahul_fund", "email": "..." }).
+ * Your notes, in this order:
+ * 1. Telegram (`/note SOL hold above 230`): kept in the server's data folder
+ *    (`<DATA_DIR>/notes.json`), and they win (TG-04);
+ * 2. Notion when connected;
+ * 3. data/notes.json. Its entries are either a line ("SOL": "your thesis...")
+ *    or a person ("Rahul": { "note": "...", "telegram": "@rahul_fund", "email": "..." }).
+ * A Telegram note replaces only the note: a person's handle and email stay.
  */
 export class NotesSource implements NotesProvider {
   private local: Record<string, PersonInfo> = {};
@@ -80,6 +85,8 @@ export class NotesSource implements NotesProvider {
   constructor(
     private readonly notion: Notion | null,
     localPath: string,
+    /** Where Telegram notes live (the server's data folder, not the repo). */
+    private readonly telegramPath?: string,
   ) {
     if (existsSync(localPath)) {
       const raw = JSON.parse(readFileSync(localPath, 'utf8')) as Record<string, string | PersonInfo>;
@@ -90,15 +97,48 @@ export class NotesSource implements NotesProvider {
     }
   }
 
+  /** Notes saved from Telegram, keyed by lowercase name. */
+  telegramNotes(): Record<string, string> {
+    if (!this.telegramPath || !existsSync(this.telegramPath)) return {};
+    try {
+      const raw = JSON.parse(readFileSync(this.telegramPath, 'utf8')) as Record<string, unknown>;
+      return Object.fromEntries(Object.entries(raw).filter((e): e is [string, string] => typeof e[1] === 'string' && e[1].length > 0));
+    } catch {
+      return {};
+    }
+  }
+
+  /** `/note <key> <text>`: save (case-insensitive key), or clear with empty text. */
+  setNote(key: string, text: string): void {
+    if (!this.telegramPath) throw new Error('notes are read-only here');
+    const k = key.trim().toLowerCase();
+    if (!k) throw new Error('a note needs a name: /note SOL hold above 230');
+    const all = this.telegramNotes();
+    if (text.trim()) all[k] = text.trim();
+    else delete all[k];
+    mkdirSync(dirname(this.telegramPath), { recursive: true });
+    writeFileSync(this.telegramPath, `${JSON.stringify(all, null, 2)}\n`);
+    this.cache.delete(k);
+  }
+
+  /** Every note this server can list: Telegram's, then data/notes.json's (Notion is not listed). */
+  list(): { key: string; note: string; from: 'Telegram' | 'file' }[] {
+    const tg = this.telegramNotes();
+    const out: { key: string; note: string; from: 'Telegram' | 'file' }[] = Object.entries(tg).map(([key, note]) => ({ key, note, from: 'Telegram' }));
+    for (const [key, p] of Object.entries(this.local)) if (p.note && !(key in tg)) out.push({ key, note: p.note, from: 'file' });
+    return out;
+  }
+
   async person(query: string): Promise<PersonInfo | null> {
     const key = query.toLowerCase();
+    const tg = this.telegramNotes()[key];
     const hit = this.cache.get(key);
-    if (hit && Date.now() - hit.at < 300_000) return hit.v;
+    if (hit && Date.now() - hit.at < 300_000) return tg ? { ...(hit.v ?? {}), note: tg } : hit.v;
     let v: PersonInfo | null = null;
     if (this.notion) v = await this.notion.person(query).catch(() => null);
     v ??= this.local[key] ?? null;
     this.cache.set(key, { at: Date.now(), v });
-    return v;
+    return tg ? { ...(v ?? {}), note: tg } : v;
   }
 
   async lookup(query: string): Promise<string | null> {

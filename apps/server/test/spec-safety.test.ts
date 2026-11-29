@@ -211,3 +211,28 @@ describe('SAFE-04: the pre-trade rule check on every decision', () => {
     w.dispose();
   });
 });
+
+describe('a Telegram /note reaches the lens (TG-05)', () => {
+  it('a coin note shows on its context card; a person note shows in the brief', async () => {
+    s.notes.setNote('SOL', 'hold above 230');
+    s.notes.setNote('Rahul', 'wants the deck by Thursday');
+    try {
+      const reg = new Registry(s, 60_000);
+      const g = glasses();
+      const w = reg.attach('spec-7', {}, g.send);
+      await new Promise((r) => setTimeout(r, 100)); // the greeting brief on attach settles first
+      await w.showBrief({ id: 'm', title: 'Coffee w/ Rahul', with: 'Rahul Mehta', start: new Date(Date.now() + 120_000), end: new Date(Date.now() + 1_920_000) });
+      const brief = g.frames().find((f) => /^NEXT: Rahul in 2m/.test(f?.title ?? ''));
+      expect(brief?.body).toContain('note: wants the deck by Thursday');
+      const stt = await liveSession(w);
+      stt.say('Solana looks heavy here.', 0, 1500, 'other');
+      await w.drain();
+      expect(g.frames().find((f) => f?.kind === 'context')?.body).toContain('note: hold above 230');
+      await w.stop();
+      w.dispose();
+    } finally {
+      s.notes.setNote('SOL', '');
+      s.notes.setNote('Rahul', '');
+    }
+  });
+});

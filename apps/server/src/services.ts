@@ -105,7 +105,7 @@ export async function buildServices(config: Config, rootDir: string, log: (m: st
   const demoFacts = new FactChecker(market, loadUnlocks(join(dataDir, 'unlocks.demo.json')));
 
   const notion = config.notion.token ? new Notion({ token: config.notion.token, recapDatabaseId: config.notion.recapDatabaseId, notesDatabaseId: config.notion.notesDatabaseId }) : null;
-  const notes = new NotesSource(notion, join(dataDir, 'notes.json'));
+  const notes = new NotesSource(notion, join(dataDir, 'notes.json'), store.path('notes.json'));
   const google =
     config.google.clientId && config.google.clientSecret && config.google.refreshToken
       ? new GoogleWorkspace({ clientId: config.google.clientId, clientSecret: config.google.clientSecret, refreshToken: config.google.refreshToken })

@@ -26,12 +26,27 @@ export interface DeliveryDeps {
   google: GoogleWorkspace | null;
   /** Can a follow-up be sent from your own Telegram account? */
   canSendFollowup: boolean;
+  /** Is the 24 h price check scheduled for this recap (so it can be skipped)? */
+  nudgeScheduled?: boolean;
   log: (m: string) => void;
 }
 
-export function recapButtons(r: Recap, canSendFollowup: boolean): InlineButton[][] {
+/** Follow-ups that are yours to do (or unassigned): what "Follow-ups done" closes. */
+export const openFollowups = (r: Recap) => (r.followupsDone ? [] : r.followups.filter((f) => f.owner !== 'them'));
+
+/**
+ * The recap message's buttons (TG-07). Each disappears once pressed:
+ * - Send follow-up to <them>, when it can go from your own Telegram;
+ * - ✅ Follow-ups done, while yours are open (the 24 h check then leaves them out);
+ * - 🔕 Skip 24h check, while it is scheduled.
+ */
+export function recapButtons(r: Recap, canSendFollowup: boolean, o: { nudgeScheduled?: boolean } = {}): InlineButton[][] {
   const rows: InlineButton[][] = [];
   if (canSendFollowup && r.counterpart?.telegram) rows.push([{ text: `Send follow-up to ${r.counterpart.name.split(' ')[0]}`, data: `fu:${r.id}` }]);
+  const row: InlineButton[] = [];
+  if (openFollowups(r).length > 0) row.push({ text: '✅ Follow-ups done', data: `fd:${r.id}` });
+  if (o.nudgeScheduled) row.push({ text: '🔕 Skip 24h check', data: `sk:${r.id}` });
+  if (row.length) rows.push(row);
   return rows;
 }
 
@@ -54,7 +69,7 @@ export async function deliverRecap(r: Recap, d: DeliveryDeps): Promise<string[]>
         .then((ok) => void (ok ? sentTo.push(label) : undefined))
         .catch((e) => d.log(`${label}: ${(e as Error).message}`)),
     );
-  if (d.bot?.linked) attempt('Telegram', () => d.bot!.send(recapTelegramHtml(r), recapButtons(r, d.canSendFollowup)));
+  if (d.bot?.linked) attempt('Telegram', () => d.bot!.send(recapTelegramHtml(r), recapButtons(r, d.canSendFollowup, { nudgeScheduled: d.nudgeScheduled })));
   if (d.notion) attempt('Notion', () => d.notion!.createRecap(r.title, recapSections(r)));
   if (d.google) {
     const g = d.google;
@@ -97,6 +112,22 @@ export class Nudges {
     this.rows = [...this.rows.filter((r) => r.recapId !== recap.id), row];
     this.store.write('nudges.json', this.rows);
     this.arm(row);
+  }
+
+  /** Is the 24 h check still to come for this recap? */
+  isScheduled(recapId: string): boolean {
+    return this.rows.some((r) => r.recapId === recapId);
+  }
+
+  /** "🔕 Skip 24h check": no message for this recap. */
+  cancel(recapId: string): boolean {
+    const had = this.isScheduled(recapId);
+    this.rows = this.rows.filter((r) => r.recapId !== recapId);
+    this.store.write('nudges.json', this.rows);
+    const t = this.timers.get(recapId);
+    if (t) clearTimeout(t);
+    this.timers.delete(recapId);
+    return had;
   }
 
   private arm(row: NudgeRow): void {

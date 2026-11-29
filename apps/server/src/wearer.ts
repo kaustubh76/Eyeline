@@ -493,17 +493,19 @@ export class Wearer {
         storeTranscript: this.s.config.storeTranscript,
       });
       const canSend = Boolean(this.s.tgUser?.ready && recap.counterpart?.telegram);
+      // Scheduled first, so the recap message can offer "🔕 Skip 24h check" (the check reads the saved recap when it fires).
+      this.s.nudges.schedule(recap, this.s.config.followupDelayMs);
       const sentTo = await deliverRecap(recap, {
         store: this.s.store,
         bot: this.s.bot,
         notion: this.s.notion,
         google: this.s.google,
         canSendFollowup: canSend,
+        nudgeScheduled: this.s.nudges.isScheduled(recap.id),
         log: (m) => this.log(m),
       });
       this.s.recaps.push(recap);
       this.lastRecap = recap;
-      this.s.nudges.schedule(recap, this.s.config.followupDelayMs);
       this.s.tgUser?.unwatchExtras();
       this.s.inbox.clearHeld();
       this.sess = null;
