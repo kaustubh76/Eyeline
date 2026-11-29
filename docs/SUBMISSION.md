@@ -61,7 +61,7 @@ Crypto professionals who hedge or run carry across exchanges: small desks, fund 
 ## Why it is safe
 
 - **Testnet or paper only**, enforced in code: every client refuses any host but its testnet, and API wallets and keys can't withdraw. A Hyperliquid mainnet API wallet is only read: taps fill on paper against the live mainnet book, and a test fails on any mainnet request but a read.
-- **The Coinbase trading wallet:** ETH taps can execute as real Base Sepolia (testnet) swaps from a separate Coinbase server wallet, `eyeline-trader` [`0xda00…696c`](https://sepolia.basescan.org/address/0xda00a36db347a2d3d4698D8ee48e5caCD1bD696c), only with `COINBASE_TRADING=1`. A Coinbase policy lets it call only the Uniswap router, approve that router on test USDC/WETH, wrap at most 0.05 test ETH, and sign nothing. Coinbase's rules can't see the swap's recipient inside the router's struct, so EYELINE's code always pays the wallet itself, and a test fails if it doesn't. Testnet pools aren't arbitraged: a swap more than 5% from the live price is refused, and `npm run trader:align` moves the pool back with one swap of the wallet's own test funds (done once, on Nov 28: 2,138 → 1,649, market 1,647). Buys are capped at $5 (`COINBASE_MAX_USD`); Base has no stop orders, so the server watches the stop every minute and sells when the market crosses it (while the server runs). The journal's wallet and the demo wallet never trade.
+- **The Coinbase trading wallet:** ETH taps can execute as real Base Sepolia (testnet) swaps from a separate Coinbase server wallet, `eyeline-trader` [`0xda00…696c`](https://sepolia.basescan.org/address/0xda00a36db347a2d3d4698D8ee48e5caCD1bD696c), only with `COINBASE_TRADING=1`. A Coinbase policy lets it call only the Uniswap router, approve that router on test USDC/WETH, wrap at most 0.05 test ETH, and sign nothing. Coinbase's rules can't see the swap's recipient inside the router's struct, so EYELINE's code always pays the wallet itself, and a test fails if it doesn't. Testnet pools drift (a bot buys 20 USDC of WETH from this one about every 3 hours): a tap that finds the pool more than 5% from the live price first moves it back with one swap of the wallet's own test funds, then trades (Nov 29: 2,429 → 1,644 with the market at 1,643, then the buy filled at 1,645.42), and `npm run trader:align` does the same by hand. The WETH that moving the pool leaves behind is kept apart from your position. Buys are capped at $5 (`COINBASE_MAX_USD`); Base has no stop orders, so the server watches the stop every minute and sells when the market crosses it (while the server runs). The journal's wallet and the demo wallet never trade.
 - **Both legs or none:** the second leg fails, so the first is unwound; the unwind fails too, so `UNHEDGED` goes to the lens and Telegram, never silently.
 - **The guard never trades by itself. Telegram never trades.** A tap executes only the exact card (id + revision) the wearer saw for ≥ 400 ms, with a 1.2 s cancel window. Legs are capped at $500 each.
 - **No verdicts from synthetic or stale data.**
@@ -72,7 +72,7 @@ Crypto professionals who hedge or run carry across exchanges: small desks, fund 
 
 TypeScript monorepo: G2 plugin (Even Hub SDK 0.0.16), Node server, MIT-licensed `@eyeline/conversation-kit`.
 
-- **362 unit tests** (kit 98, glasses 15, server 249):
+- **366 unit tests** (kit 98, glasses 15, server 253):
   - Hyperliquid's official signing vectors
   - the carry math across 1 h, 4 h, 8 h and continuous funding
   - both-legs-or-none with refusing venues
