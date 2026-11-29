@@ -86,12 +86,16 @@ export class Vad {
     return sorted[Math.floor(sorted.length * 0.1)]!;
   }
 
+  /** Was the last frame above the threshold (speech, not the silence tail)? */
+  lastFrameLoud = false;
+
   /** Returns 'start' | 'end' | null transitions for this frame. */
   push(pcm: Uint8Array): 'start' | 'end' | null {
     const level = rms(pcm);
     this.levels.push(level);
     if (this.levels.length > this.windowFrames) this.levels.shift();
     const loud = level >= this.threshold;
+    this.lastFrameLoud = loud;
     const dur = pcmDurationMs(pcm.byteLength);
     if (loud) {
       this.silentMs = 0;

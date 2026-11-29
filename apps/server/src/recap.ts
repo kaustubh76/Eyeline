@@ -137,7 +137,8 @@ export function buildRecap(i: RecapInput): Recap {
   const unconfirmed = ledger.expired.map((e) => `Offered, not confirmed: ${e.item.title}`);
 
   const who = i.counterpart?.name;
-  const date = i.startedAt.toLocaleString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+  // RCP-02: the same clock as the recap's id (UTC), wherever the server runs.
+  const date = `${i.startedAt.toISOString().slice(0, 16).replace('T', ' ')} UTC`;
   const title = `${i.meetingTitle ?? (who ? `Meeting with ${who}` : 'Conversation')} | ${date} | ${mins(i.durationMs)} min`;
 
   // Deterministic gist: what happened, in the order a reader cares about.

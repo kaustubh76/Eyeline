@@ -71,6 +71,8 @@ export interface DeepgramOptions {
   endpointingMs?: number;
   /** How long stop() waits for Deepgram's last results after CloseStream. */
   closeTimeoutMs?: number;
+  /** A connect that hasn't opened by then fails (default 8 s): a dead network falls back instead of hanging on TCP. */
+  connectTimeoutMs?: number;
   onStatus?: (status: 'open' | 'reconnecting' | 'closed', detail?: string) => void;
 }
 
@@ -170,7 +172,18 @@ export class DeepgramStt extends BaseStt {
     return new Promise<void>((resolve, reject) => {
       let opened = false;
       let failure: string | undefined;
+      const timer = setTimeout(() => {
+        if (opened) return;
+        failure = `no answer in ${Math.round((this.o.connectTimeoutMs ?? 8000) / 1000)} s`;
+        if (initial) reject(new Error(deepgramFailure(failure)));
+        try {
+          ws.close();
+        } catch {
+          /* closing a socket that never opened */
+        }
+      }, this.o.connectTimeoutMs ?? 8000);
       ws.onopen = () => {
+        clearTimeout(timer);
         opened = true;
         this.ws = ws;
         this.attempt = 0;
@@ -186,6 +199,7 @@ export class DeepgramStt extends BaseStt {
         if (initial && !opened) reject(new Error(deepgramFailure(failure)));
       };
       ws.onclose = (ev) => {
+        clearTimeout(timer);
         if (this.ws === ws) this.ws = null;
         this.closing?.();
         this.emitPending();
@@ -369,14 +383,21 @@ export class ChunkedStt extends BaseStt {
     this.splitter = split;
   }
 
+  /** Speech in the current utterance (ms), without the silence tail the VAD waits through. */
+  private voicedMs = 0;
+
   push(frame: PcmFrame): void {
     const dur = pcmDurationMs(frame.pcm.byteLength);
     const edge = this.vad.push(frame.pcm);
     if (edge === 'start') {
       this.buf = [];
       this.startMs = this.clockMs;
+      this.voicedMs = 0;
     }
-    if (this.vad.isSpeaking || edge === 'end') this.buf.push(frame.pcm);
+    if (this.vad.isSpeaking || edge === 'end') {
+      this.buf.push(frame.pcm);
+      if (this.vad.lastFrameLoud) this.voicedMs += dur;
+    }
     this.clockMs = frame.tMs + dur;
     if (edge === 'end' || (this.vad.isSpeaking && this.clockMs - this.startMs > (this.o.maxUtteranceMs ?? 15_000))) this.cut();
   }
@@ -393,9 +414,12 @@ export class ChunkedStt extends BaseStt {
     const audio = concatPcm(this.buf);
     const startMs = this.startMs;
     const endMs = this.clockMs;
+    const voiced = this.voicedMs;
     this.buf = [];
     this.startMs = this.clockMs;
-    if (audio.byteLength < 6400) return; // < 200 ms: noise
+    this.voicedMs = 0;
+    // Under 200 ms of speech is noise: the 600 ms silence tail doesn't count (it made a click a paid call).
+    if (audio.byteLength < 6400 || voiced < 200) return;
     const split = this.splitter;
     this.chain = this.chain
       .then(async () => {

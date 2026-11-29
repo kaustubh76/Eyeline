@@ -136,7 +136,7 @@ const server = createServer((req: IncomingMessage, res: ServerResponse) => {
   res.setHeader('Access-Control-Allow-Origin', config.corsOrigin);
   res.setHeader('Access-Control-Allow-Methods', 'GET, OPTIONS');
   if (req.method === 'OPTIONS') return void res.writeHead(204).end();
-  if (req.url === '/health') {
+  if ((req.url ?? '').split('?')[0] === '/health') {
     res.writeHead(200, { 'Content-Type': 'application/json' });
     res.end(
       JSON.stringify({
@@ -176,7 +176,9 @@ wss.on('connection', (ws: WebSocket, req: IncomingMessage) => {
     alive = true;
     if (isBinary) {
       const buf = data as Buffer;
-      if (wearer && buf.length > 2) wearer.pushAudio(new Uint8Array(buf.buffer, buf.byteOffset + 1, buf.length - 1), ROLE_OF_BYTE[buf[0] ?? 0] ?? 'unknown');
+      // [role byte][PCM s16le]: only whole 16-bit samples reach speech-to-text.
+      const samples = (buf.length - 1) & ~1;
+      if (wearer && samples >= 2) wearer.pushAudio(new Uint8Array(buf.buffer, buf.byteOffset + 1, samples), ROLE_OF_BYTE[buf[0] ?? 0] ?? 'unknown');
       return;
     }
     const msg = parseClient(String(data));

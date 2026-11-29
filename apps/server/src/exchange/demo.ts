@@ -17,7 +17,8 @@ export const DEFAULT_DEMO_BOOK: DemoSeed[] = [
   { symbol: 'BTC', side: 'long', leverage: 5, size: 0.02, roePct: 4.1 },
 ];
 
-const stepFor = (price: number) => (price >= 10_000 ? 0.001 : price >= 100 ? 0.01 : price >= 1 ? 0.1 : 1);
+/** Lot steps like the real venues' (ETH 0.001: a $100 open at 3,413 buys 0.029 ETH, not 0.02). */
+const stepFor = (price: number) => (price >= 1_000 ? 0.001 : price >= 100 ? 0.01 : price >= 1 ? 0.1 : 1);
 
 /**
  * In-memory venue for demos without keys. Positions are seeded relative to
@@ -26,7 +27,11 @@ const stepFor = (price: number) => (price >= 10_000 ? 0.001 : price >= 100 ? 0.0
  * stops refused on the wrong side of price. Clearly labelled as a demo.
  */
 export class DemoExchange implements Exchange {
-  readonly venue = 'Demo book (live prices)';
+  /** Says where its marks come from: live, or the labelled offline snapshot. */
+  get venue(): string {
+    return `Demo book (${this.snapshot ? 'snapshot prices' : 'live prices'})`;
+  }
+  private snapshot = false;
   readonly label = 'demo';
   readonly demo = true;
   readonly fills: Fill[] = [];
@@ -40,7 +45,9 @@ export class DemoExchange implements Exchange {
   ) {}
 
   private async mark(symbol: string): Promise<number | null> {
-    return (await this.market.getQuote(symbol).catch(() => null))?.price ?? null;
+    const q = await this.market.getQuote(symbol).catch(() => null);
+    if (q) this.snapshot = Boolean(q.synthetic);
+    return q?.price ?? null;
   }
 
   private async ensureBook(): Promise<Map<string, Position>> {

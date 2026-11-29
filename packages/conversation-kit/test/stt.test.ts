@@ -350,3 +350,39 @@ describe('sttKeyterms', () => {
     expect(sttKeyterms([], 5)).toHaveLength(5);
   });
 });
+
+describe('spec fixes: no paid call for a click, no hang on a dead network', () => {
+  it('a 100 ms burst is noise: the silence tail the VAD waits through does not make it 700 ms of speech', async () => {
+    let calls = 0;
+    const stt = new ChunkedStt({ transcribe: async () => (calls++, 'x') });
+    await stt.start();
+    for (let i = 0; i < 5; i++) stt.push({ pcm: new Uint8Array(3200), role: 'self', tMs: i * 100 }); // quiet room
+    stt.push({ pcm: tone(100), role: 'self', tMs: 500 }); // a click
+    for (let i = 0; i < 8; i++) stt.push({ pcm: new Uint8Array(3200), role: 'self', tMs: 600 + i * 100 }); // tail
+    await stt.stop();
+    expect(calls).toBe(0);
+  });
+
+  it('a Deepgram connect that never opens fails after connectTimeoutMs, so the fallback takes over', async () => {
+    class SilentWs {
+      static made = 0;
+      readyState = 0;
+      binaryType = 'blob';
+      closed = false;
+      onopen: ((ev: unknown) => void) | null = null;
+      onerror: ((ev: unknown) => void) | null = null;
+      onclose: ((ev: { code?: number; reason?: string }) => void) | null = null;
+      onmessage: ((ev: { data: unknown }) => void) | null = null;
+      constructor() {
+        SilentWs.made++;
+      }
+      send() {}
+      close() {
+        this.closed = true;
+      }
+    }
+    const t0 = Date.now();
+    await expect(new DeepgramStt({ apiKey: 'DG', WebSocketImpl: SilentWs as unknown as WsCtor, connectTimeoutMs: 150 }).start()).rejects.toThrow('Deepgram connection failed: no answer in 0 s');
+    expect(Date.now() - t0).toBeLessThan(1000);
+  });
+});

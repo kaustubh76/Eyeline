@@ -47,6 +47,18 @@ describe('Deduper (regression: one tap, two envelopes)', () => {
     expect(d.accept({ kind: 'gesture', gesture: 'click', source: 'ring' })).toBe(true);
   });
 
+  it('counts the window from the accepted tap: a real second tap 300 ms later is never swallowed by repeats', () => {
+    let t = 0;
+    const d = new Deduper(250, 600, () => t);
+    expect(d.accept({ kind: 'gesture', gesture: 'click', source: 'ring' })).toBe(true);
+    t = 100;
+    expect(d.accept({ kind: 'gesture', gesture: 'click', source: 'ring' })).toBe(false); // firmware repeat
+    t = 200;
+    expect(d.accept({ kind: 'gesture', gesture: 'click', source: 'ring' })).toBe(false); // repeat again
+    t = 300;
+    expect(d.accept({ kind: 'gesture', gesture: 'click', source: 'ring' })).toBe(true); // the wearer's second tap
+  });
+
   it('different gestures are never merged; repeated system events are', () => {
     let t = 0;
     const d = new Deduper(250, 600, () => t);

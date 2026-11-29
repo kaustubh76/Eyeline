@@ -161,7 +161,7 @@ export async function buildServices(config: Config, rootDir: string, log: (m: st
   } else if (config.stt.openaiKey) {
     const key = config.stt.openaiKey;
     sttName = 'OpenAI transcription';
-    makeStt = async (extra = []) => new ChunkedStt({ apiKey: key, prompt: `Crypto conversation. Names: ${extra.join(', ')}. Coins: ${COIN_WORDS.join(', ')}.` });
+    makeStt = async (extra = []) => new ChunkedStt({ apiKey: key, prompt: `Crypto conversation.${extra.length ? ` Names: ${extra.join(', ')}.` : ''} Coins: ${COIN_WORDS.join(', ')}.` });
   } else if (config.stt.whisper) {
     sttName = 'local Whisper (loading)';
     whisper = localWhisper(config.stt.whisperModel, modelsDir, log).then((t) => {

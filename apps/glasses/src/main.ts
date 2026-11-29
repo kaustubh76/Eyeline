@@ -85,13 +85,18 @@ async function boot(): Promise<void> {
     link.sendBinary(frame);
   }
   async function setMic(mode: MicMode): Promise<void> {
-    if (mode === mic) return;
-    mic = mode;
     const want = mode !== 'off';
+    // Same mode and the mic already as wanted: nothing to do. A mic that failed to
+    // start is not "on", so the next state message tries it again.
+    if (mode === mic && want === micOn) return;
+    mic = mode;
     if (want === micOn) return;
     micOn = want;
     const ok = want ? (hub ? await hub.mic(true) : await browserMic.start()) : (hub ? await hub.mic(false) : (browserMic.stop(), true));
-    if (want && !ok) ui.note.textContent = 'Microphone unavailable - allow microphone access, or use the café demo.';
+    if (want && !ok) {
+      micOn = false;
+      ui.note.textContent = 'Microphone unavailable - allow microphone access, or use the café demo.';
+    }
   }
 
   /* ------------------------------ server link ------------------------------ */
@@ -218,18 +223,25 @@ async function boot(): Promise<void> {
       b.onpointerup = () => void gesture('long_press_release', 'unknown');
     } else b.onclick = () => void gesture(g, 'unknown');
   });
-  const keyMap: Record<string, Gesture> = { Enter: 'click', d: 'double_click', ArrowUp: 'up', ArrowDown: 'down' };
+  // Browser keys (IN-09): Enter tap, D double, ↑/↓ swipe, H hold, T start/end the conversation; any case.
+  const keyMap: Record<string, Gesture> = { enter: 'click', d: 'double_click', arrowup: 'up', arrowdown: 'down' };
   window.addEventListener('keydown', (e) => {
     if (e.target instanceof HTMLInputElement || e.repeat) return;
-    if (e.key === 'h') return void gesture('long_press', 'unknown');
-    const g = keyMap[e.key];
+    const key = e.key.toLowerCase();
+    if (key === 'h') return void gesture('long_press', 'unknown');
+    if (key === 't') {
+      e.preventDefault();
+      if (!ui.toggle.disabled) ui.toggle.click();
+      return;
+    }
+    const g = keyMap[key];
     if (g) {
       e.preventDefault();
       void gesture(g, 'unknown');
     }
   });
   window.addEventListener('keyup', (e) => {
-    if (e.key === 'h' && !(e.target instanceof HTMLInputElement)) void gesture('long_press_release', 'unknown');
+    if (e.key.toLowerCase() === 'h' && !(e.target instanceof HTMLInputElement)) void gesture('long_press_release', 'unknown');
   });
 
   setButtons();

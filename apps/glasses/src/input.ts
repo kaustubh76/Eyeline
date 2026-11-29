@@ -115,7 +115,9 @@ export function mapEvent(e: RawEvent): Mapped {
 /**
  * The same physical tap can reach us twice (a text and a system envelope;
  * firmware repeats system events 50-100 ms apart). Identical inputs inside
- * the window collapse into one, keeping the most specific source.
+ * the window after the last accepted one collapse into it: the first wins,
+ * whatever its source. The window counts from the accepted input, so a real
+ * second tap 300 ms later is never swallowed by a chain of repeats.
  */
 export class Deduper {
   private last = new Map<string, number>();
@@ -130,8 +132,9 @@ export class Deduper {
     const window = m.kind === 'gesture' ? this.gestureMs : this.lifecycleMs;
     const t = this.now();
     const prev = this.last.get(key);
+    if (prev !== undefined && t - prev < window) return false;
     this.last.set(key, t);
-    return prev === undefined || t - prev >= window;
+    return true;
   }
 }
 

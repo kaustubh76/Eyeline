@@ -58,11 +58,6 @@ export function loadConfig() {
       whisperModel: env('WHISPER_MODEL') ?? 'onnx-community/whisper-base.en',
     },
 
-    claude: {
-      apiKey: env('ANTHROPIC_API_KEY'),
-      model: env('CLAUDE_MODEL') ?? 'claude-opus-5-5',
-    },
-
     market: {
       /** Real-data sources in order; testnet is never used for facts. */
       sources: list('MARKET_SOURCES').length ? list('MARKET_SOURCES') : ['binance-futures', 'bybit', 'hyperliquid', 'binance-spot'],
