@@ -127,6 +127,11 @@ export async function runDemo(w: Wearer, script: DemoScript, market: MarketProvi
   }
   const started = await w.start({ scripted: stt, meeting, clock: realtime ? 'wall' : 'manual', demo: true, liveExchange: o.liveExchange });
   if (!started) return null;
+  // The replay owns only the conversation it started. Ended early (2x close, Start / end) or
+  // replaced by a live one, it stops right there: no more scripted lines, no taps, and never
+  // a stop() of someone else's conversation.
+  const mine = w.conversation;
+  const ours = () => mine !== null && w.conversation === mine;
 
   let clock = 0;
   const moveTo = async (target: number) => {
@@ -138,6 +143,7 @@ export async function runDemo(w: Wearer, script: DemoScript, market: MarketProvi
 
   for (const st of live.steps) {
     await moveTo(st.at);
+    if (!ours()) return null;
     o.onStep?.(st);
     if (st.end) break;
     if (st.text && st.speaker) {
@@ -149,6 +155,7 @@ export async function runDemo(w: Wearer, script: DemoScript, market: MarketProvi
       if (o.autotap) {
         if (realtime) await sleep(1500 / speed);
         else w.advance(1500);
+        if (!ours()) return null;
         const c = w.engine.current;
         await w.input(st.gesture, { cardId: c?.id, rev: c?.rev, shownForMs: 1500 });
       } else if (st.gesture !== 'long_press') {
@@ -156,6 +163,6 @@ export async function runDemo(w: Wearer, script: DemoScript, market: MarketProvi
       }
     }
   }
-  return w.stop('demo finished');
+  return ours() ? w.stop('demo finished') : null;
 }
 

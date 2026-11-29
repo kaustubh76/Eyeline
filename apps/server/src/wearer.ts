@@ -43,7 +43,7 @@ import { DeskLens } from './desk/lens.js';
 import { JOURNAL_VIEW_KEY, journalCard, notPinnedCard, pinnedCard, pinningCard } from './journal-cards.js';
 import { nothingNewDetail } from './anchor-service.js';
 import { PreTradeRules, realizedPnl } from './rules.js';
-import { dbfs, micVerdict, pcmPeak, type MicStats } from './mic-check.js';
+import { dbfs, heardLine, micVerdict, pcmPeak, SoftGain, type MicStats } from './mic-check.js';
 
 export interface StartOptions {
   scripted?: ScriptedStt;
@@ -151,6 +151,8 @@ export class Wearer {
   /** Sound received in this conversation, to tell a silent or missing mic from a quiet room. */
   private audio: MicStats = { ms: 0, peak: 0 };
   private audioCheck: ReturnType<typeof setTimeout> | null = null;
+  /** Quiet speech is lifted before speech-to-text (a new one each conversation). */
+  private lift = new SoftGain();
   lastRecap: Recap | null = null;
 
   constructor(
@@ -244,6 +246,11 @@ export class Wearer {
 
   get inDemo(): boolean {
     return Boolean(this.sess?.demo);
+  }
+
+  /** The conversation running now (an opaque handle; a new one each start). */
+  get conversation(): object | null {
+    return this.sess;
   }
 
   private get exchange(): Exchange {
@@ -416,6 +423,7 @@ export class Wearer {
       pipeline.engine.push({ ...listening, expiresAtMs: pipeline.engine.nowMs + 3000 });
       this.log(`session started${demo ? ' (demo)' : ''} | ${exchange.venue}${voice ? ' | voice id on' : ''}`);
       this.audio = { ms: 0, peak: 0 };
+      this.lift = new SoftGain();
       if (!o.scripted) this.checkMicSoon();
       return true;
     });
@@ -423,6 +431,8 @@ export class Wearer {
 
   private onTranscript(seg: TranscriptSegment): void {
     if (seg.isFinal && this.sess) this.sess.lastFinal = seg.text;
+    // A live conversation shows what it heard on the status row, so the lens never looks stuck.
+    if (seg.isFinal && this.sess && !this.sess.demo && seg.text.trim()) this.toast(heardLine(seg.text), 3000);
     // "You" / "Rahul" when the voice (or a script) says so; "You?" / "Rahul?" on weaker evidence
     const name = seg.speaker === 'self' ? 'You' : seg.speaker === 'other' ? (this.sess?.counterpart ? first(this.sess.counterpart.name) : 'Them') : '•';
     const sure = seg.attribution?.by === 'voice' || seg.attribution?.by === 'script';
@@ -437,8 +447,8 @@ export class Wearer {
     }
     if (this.pipeline) {
       this.audio.ms += (pcm.byteLength / 32_000) * 1000;
-      if (this.audio.peak <= 16) this.audio.peak = Math.max(this.audio.peak, pcmPeak(pcm));
-      this.pipeline.push(pcm, role);
+      this.audio.peak = Math.max(this.audio.peak, pcmPeak(pcm));
+      this.pipeline.push(this.lift.apply(pcm), role);
       return;
     }
     const d = this.dictation;
@@ -484,7 +494,7 @@ export class Wearer {
       this.pipeline = null;
       if (this.audioCheck) clearTimeout(this.audioCheck);
       this.audioCheck = null;
-      if (!sess.demo) this.log(`audio: ${(this.audio.ms / 1000).toFixed(1)} s received, peak ${dbfs(this.audio.peak)} dBFS`);
+      if (!sess.demo) this.log(`audio: ${(this.audio.ms / 1000).toFixed(1)} s received, peak ${dbfs(this.audio.peak)} dBFS, lifted up to x${this.lift.maxGain.toFixed(1)} for speech-to-text`);
       const vs = this.voiceStats;
       if (vs.self + vs.other + vs.gray > 0) this.log(`voice: ${vs.self} stretches you, ${vs.other} them, ${vs.gray} unsure, ${vs.none} too short`);
       const ledger = p.engine.ledger;
