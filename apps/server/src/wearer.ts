@@ -43,6 +43,7 @@ import { DeskLens } from './desk/lens.js';
 import { JOURNAL_VIEW_KEY, journalCard, notPinnedCard, pinnedCard, pinningCard } from './journal-cards.js';
 import { nothingNewDetail } from './anchor-service.js';
 import { PreTradeRules, realizedPnl } from './rules.js';
+import { dbfs, micVerdict, pcmPeak, type MicStats } from './mic-check.js';
 
 export interface StartOptions {
   scripted?: ScriptedStt;
@@ -147,6 +148,9 @@ export class Wearer {
   /** Teaching or testing the wearer's voice (owns the mic while it runs). */
   private voice: VoiceActivity | null = null;
   private voiceStats = { self: 0, other: 0, gray: 0, none: 0 };
+  /** Sound received in this conversation, to tell a silent or missing mic from a quiet room. */
+  private audio: MicStats = { ms: 0, peak: 0 };
+  private audioCheck: ReturnType<typeof setTimeout> | null = null;
   lastRecap: Recap | null = null;
 
   constructor(
@@ -411,6 +415,8 @@ export class Wearer {
       );
       pipeline.engine.push({ ...listening, expiresAtMs: pipeline.engine.nowMs + 3000 });
       this.log(`session started${demo ? ' (demo)' : ''} | ${exchange.venue}${voice ? ' | voice id on' : ''}`);
+      this.audio = { ms: 0, peak: 0 };
+      if (!o.scripted) this.checkMicSoon();
       return true;
     });
   }
@@ -430,6 +436,8 @@ export class Wearer {
       return;
     }
     if (this.pipeline) {
+      this.audio.ms += (pcm.byteLength / 32_000) * 1000;
+      if (this.audio.peak <= 16) this.audio.peak = Math.max(this.audio.peak, pcmPeak(pcm));
       this.pipeline.push(pcm, role);
       return;
     }
@@ -474,6 +482,9 @@ export class Wearer {
       this.refreshStatus(true);
       await p.stop().catch(() => undefined);
       this.pipeline = null;
+      if (this.audioCheck) clearTimeout(this.audioCheck);
+      this.audioCheck = null;
+      if (!sess.demo) this.log(`audio: ${(this.audio.ms / 1000).toFixed(1)} s received, peak ${dbfs(this.audio.peak)} dBFS`);
       const vs = this.voiceStats;
       if (vs.self + vs.other + vs.gray > 0) this.log(`voice: ${vs.self} stretches you, ${vs.other} them, ${vs.gray} unsure, ${vs.none} too short`);
       const ledger = p.engine.ledger;
@@ -710,6 +721,21 @@ export class Wearer {
       }, ms);
       this.pendingExec = handle;
     });
+  }
+
+  /** 6 s into a live conversation: no audio, or only digital silence, is said on the lens and the phone. */
+  private checkMicSoon(ms = 6000): void {
+    if (this.audioCheck) clearTimeout(this.audioCheck);
+    this.audioCheck = setTimeout(() => {
+      this.audioCheck = null;
+      const v = this.pipeline ? micVerdict(this.audio) : null;
+      if (!v) return;
+      this.log(`audio: ${v.log}`);
+      this.note = v.note;
+      this.sendState();
+      this.result(v.title, v.lines);
+    }, ms);
+    this.audioCheck.unref?.();
   }
 
   private result(title: string, lines: string[], tone: 'attention' | 'ambient' = 'attention'): void {
