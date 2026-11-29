@@ -92,7 +92,7 @@ The G2 app is the display and the input. Everything else runs on your own EYELIN
 | Exchanges | Public APIs of Binance, Bybit, OKX, Hyperliquid and Deribit; the Hyperliquid testnet (our EIP-712 signing, checked against Hyperliquid's official vectors; `@noble/*`, `@msgpack/msgpack`); the Deribit testnet |
 | Coinbase | CDP Server Wallet v2 (`@coinbase/cdp-sdk`) on Base Sepolia: one wallet pins the journal, one turns ETH taps into Uniswap v3 swaps (`COINBASE_TRADING=1`), each locked by a Coinbase policy |
 | Telegram | Bot API (command menu, inline buttons, Stars invoices); MTProto through GramJS for your own chats |
-| Tests | Vitest (421 unit tests), end-to-end scripts over the real WebSocket and a local Telegram Bot API double, and the Even Hub simulator driven with real taps |
+| Tests | Vitest (428 unit tests), end-to-end scripts over the real WebSocket and a local Telegram Bot API double, and the Even Hub simulator driven with real taps |
 | Open source | `@eyeline/conversation-kit` (MIT): speech-to-text adapters, voice separation, detection, the calm card engine and G2 text layout |
 
 **No LLM anywhere:** everything that decides is deterministic, runs without keys and is covered by tests.
@@ -138,7 +138,7 @@ The G2 app is the display and the input. Everything else runs on your own EYELIN
 |---|---|
 | Usefulness on G2 · 30% | The leg guard: the costly moment away from a screen, which our own desk lived |
 | Read and write · 25% | One tap, both legs on two venues; a sentence becomes a framed decision |
-| Technical execution · 20% | 421 unit tests; e2e 19 checks, Telegram e2e 30, Desk e2e 17 on live books, simulator 11 + 10 |
+| Technical execution · 20% | 428 unit tests; e2e 19 checks, Telegram e2e 30, Desk e2e 17 on live books, simulator 11 + 10 |
 | UX for display and voice · 15% | Three lines at 530 px, one card at a time; *their* "trim half" never becomes your trade |
 | Business potential and safety · 10% | The Stars pilot and rebates; testnet or paper, enforced in code; an on-chain journal |
 
@@ -165,7 +165,7 @@ The G2 app is the display and the input. Everything else runs on your own EYELIN
 ## Try and verify
 
 ```bash
-npm install && npm test   # 421 unit tests
+npm install && npm test   # 428 unit tests
 npm run demo              # a meeting through the real pipeline, frame by frame (no keys)
 npm run desk              # the live funding board across 5 venues (no keys)
 npm run journal:proof     # every pin on Base Sepolia against the journal (no keys)
