@@ -1,121 +1,173 @@
-# EYELINE — DoraHacks submission text
+# EYELINE
 
-**Tracks:** 03 · Exchanges & Stocks (primary: a funding board across Binance, Bybit, OKX and Deribit, Coinbase's derivatives venue, plus Hyperliquid; legs on the Hyperliquid and Deribit testnets or on paper twins against live books) and 01 · Messaging (Telegram). Also entered for **Best Telegram integration**.
+**Earn the funding spread across five exchanges and never lose one leg of the hedge, from your glasses, even mid-meeting.**
 
-## One line
+▶ **Demo video (3 min):** _link added after recording_ · **Code:** [github.com/kaustubh76/Eyeline](https://github.com/kaustubh76/Eyeline) · **Try it, no keys:** `npm install && npm run demo`
 
-Earn the funding spread across five exchanges and never lose one leg of the hedge, from your glasses, even mid-meeting.
+**Tracks:** 03 · Exchanges & Stocks (main) and 01 · Messaging & News. Entered for **Best Telegram integration**.
+
+| ![The leg guard](https://raw.githubusercontent.com/kaustubh76/Eyeline/main/docs/lens/guard.png) | ![A two-leg decision](https://raw.githubusercontent.com/kaustubh76/Eyeline/main/docs/lens/pair.png) | ![Both legs trimmed](https://raw.githubusercontent.com/kaustubh76/Eyeline/main/docs/lens/guard-done.png) |
+|---|---|---|
+| **The leg guard:** the Bybit short is 7% from its own liquidation while the Hyperliquid leg is up $47.96. | **A framed two-leg decision**, from a tap or from your words: "put on the SOL carry, 200 a leg". | **One tap, both venues:** both legs trimmed 25%, so the hedge stays a hedge. |
+
+*Real frames from the Even Hub simulator (576 × 288). The guard fires on the Desk demo's scripted price shock, which the lens labels DEMO PRICE.*
+
+EYELINE is a cross-exchange funding desk for crypto professionals on Even Realities G2. It watches funding on Binance, Bybit, OKX, Hyperliquid and Deribit, shows a carry only when it pays after fees, and opens both legs with one tap. When one leg of a hedge nears its own liquidation while the other sits safe, it interrupts you, and one tap trims both. In a meeting it checks "funding on SOL is crazy" against every venue, turns your own words into trades you confirm, and sends the recap on Telegram as you.
 
 ## The problem
 
-Market-neutral carry, short the perp where funding is highest and long it where funding is lowest, is crypto's most durable trading income. Careful operators net about 8–15% APR. But it lives on five exchanges that pay funding on different clocks: Hyperliquid every hour, Binance, Bybit and OKX every 4 or 8 hours per coin, Deribit continuously. The people who run it spend their day in meetings, not at five screens. Money leaks in three places:
+Funding carry is crypto's most durable trading income: short the perpetual where funding is highest, long it where it is lowest, and collect the difference. Careful operators net roughly 8–15% APR after fees ([guide](https://arbitragescanner.io/blog/crypto-funding-rate-arbitrage-guide), [analysis](https://medium.com/boros-fi/cross-exchange-funding-rate-arbitrage-a-fixed-yield-strategy-through-boros-c9e828b61215)). The spread exists because venues settle funding on different clocks: Hyperliquid hourly; Binance, Bybit and OKX every 4 or 8 hours; Deribit continuously. The people who run it spend their days in meetings, and money leaks at three moments:
 
-- **Flips noticed late:** you pay funding instead of earning it.
-- **One leg liquidated while its hedge sits safe:** margin is siloed per exchange.
-- **One leg filled and not the other**, when acting from a phone.
+| Moment | What it costs | Why today's tools miss it |
+|---|---|---|
+| A carry flips while you're away | You pay funding instead of earning it | Scanners alert on a screen you aren't watching |
+| One leg nears liquidation while its hedge is fine | That leg's margin, and the hedge becomes a naked position | Margin is siloed per exchange, so a single-venue guard never sees the pair |
+| You act from a phone | One leg fills, the other doesn't | Two apps, two tickets, and nothing unwinds the first leg |
 
-Single-venue tools cannot see the second one by construction.
+**It happened to our own paper desk on its first night.** The guard went urgent on EVAA at 02:56 UTC on Nov 27. At 03:10, Bybit's mark crossed the long leg's liquidation price while the Binance short had gained what the long lost. Nobody was there to tap: −$333.33 of margin.
 
-## Who it is for
-
-Crypto professionals who hedge or run carry across exchanges: small desks, fund PMs, treasuries hedging token allocations, active traders. They are the people at the table in a crypto meeting.
+**Who it's for:** people who hedge or run carry across exchanges and spend their days in meetings: small desks, fund PMs, treasuries hedging token allocations, active traders. Screen-only carry scanners already charge them $99–$795 a month.
 
 ## How it works
 
-- **Board:** public funding, prices and order books from Binance, Bybit, OKX, Hyperliquid and Deribit, every 30 s, each venue with its own breaker. Where binance.com doesn't answer, its funding comes from Hyperliquid's public `predictedFundings`; it is shown but never used as a leg.
-- **Carry engine:**
-  - It's deterministic.
-  - It compares funding per hour, since comparing raw 1 h and 8 h rates is the classic cross-exchange bug.
-  - It walks the live books at your size.
-  - It shows a card only when net APR ≥ 15% over a 7-day hold, breakeven ≤ 72 h and the last 24 h of settled funding confirm it.
-- **Read on the lens, four cards and one view:**
-  - a carry worth taking
-  - a framed two-leg decision ("put on the SOL carry, 200 a leg" works by voice too)
-  - **the leg guard:** one leg's distance to its own liquidation, with the other leg's state; urgent under 8%, and it interrupts even mid-meeting
-  - a flip
-  - the Desk view
-- **Write, one tap:**
-  - opens both legs (`SENDING 2 LEGS`, 1.2 s to cancel)
-  - trims both legs together, so the hedge stays a hedge
-  - or unwinds both
-  - Real legs go to the Hyperliquid testnet (API wallet) and the Deribit testnet; other venues trade on paper twins filling against their live books.
-  - With `COINBASE_TRADING=1`, an ETH tap is a real Uniswap swap on Base Sepolia from EYELINE's Coinbase trading wallet, with the tx on the DONE card and the basescan link in the recap; every other coin trades as before.
-- **In the room:** the copilot listens (local Whisper or Deepgram). **Our own voice separation** tells your words from theirs: a local speaker model scores speech against a voiceprint taught once on the lens, and voice can only ever remove a trade card, never add one.
-  - Your position appears when a coin comes up.
-  - "Funding on SOL is crazy" is checked against every live venue, naming them.
-  - Your own "trim half my SOL" becomes a framed decision.
-  - The recap and the follow-up DM go out on Telegram, as you.
-- **Telegram (read-only for money):** desk alerts, `/desk`, `/carry`, `/journal` (CSV and its Base pin), `/proof` (checks the newest anchor on chain), and `/pilot`, the $5 pilot as a 30-day Telegram Stars subscription. For meetings: `/note SOL hold above 230` (the lens shows it the next time SOL comes up), `/notes`, `/brief`, `/recap`, `/book` with size and liq, `/help`, all in Telegram's command menu; every recap has ✅ Follow-ups done and 🔕 Skip 24h check.
+The G2 app is the display and the input. Everything else runs on your own EYELINE server over one WebSocket: mic audio and gestures go up, lens frames come down.
 
-## Business
+| Part | What it does |
+|---|---|
+| **Board** | Funding, prices and order books from 5 venues every 30 s, each venue behind its own circuit breaker |
+| **Carry engine** | Compares funding per hour (comparing raw 1 h and 8 h rates is the classic bug) and walks the live books at your size. A carry reaches the lens only at ≥ 15% net APR over a 7-day hold after fees and slippage, with breakeven ≤ 72 h, confirmed by the last 24 h of settled funding |
+| **Executor** | Both legs or none. The thinner leg goes first; if leg 2 fails, leg 1 is unwound; if the unwind fails, `UNHEDGED` goes to the lens and Telegram. Real legs trade on the Hyperliquid and Deribit testnets, the rest on paper twins that walk each venue's live book |
+| **Guard** | Each leg's distance to its own liquidation, shown with the other leg's state. Under 15% it asks for attention; under 8% it interrupts, even mid-meeting |
+| **Copilot** | Whisper or Deepgram, then our voice separation, then rule-based detection, then one calm card at a time |
+| **Journal** | Every offer, tap, fill, unwind, guard alert and settlement goes into a SHA-256 hash chain, pinned on Base Sepolia every 15 min by EYELINE's Coinbase wallet |
+| **Telegram** | A bot for alerts, the desk and the $5 pilot; your own account for the chats you pick |
 
-- **$5/month pilot**, bought inside Telegram with Stars, so willingness to pay is measured in-product.
-- **Broker and builder rebates on every leg** are the line that scales. OKX's AI Builder program advertises 35–50%. A pair is 4+ fills over its life, so at $1,000/leg rebates already pass the pilot fee.
-- **Proof:** a live paper desk run by a fixed rule since 2026-11-26 07:00 UTC, journaled, hash-chained and dated on Base Sepolia (a testnet) by EYELINE's Coinbase wallet ([first anchor](https://sepolia.basescan.org/tx/0xca48824cc4e88606f665a6881ccec8db886e32359e260fbea6fb74a0b4810dce)); `npm run journal:proof` checks it with no keys. Reported whatever the result.
-  - On day one the rule picked stock perps (SK Hynix) between Binance and Bybit.
-  - That night it hit the hero case for real. EVAA's Bybit long crossed its liquidation price at 03:10 UTC, 13 to 18 minutes after the guard went urgent, while its hedge was fine. We booked the −$333 of margin.
-  - We also found and fixed two gaps in the experiment's own code: it didn't act on its rule, and paper legs couldn't be liquidated. Both are disclosed in `docs/BUSINESS.md` section 7.
-  - Plus a demand survey reported with real answers only.
-- Full case: `docs/BUSINESS.md`.
+**The approach:**
+- **Deterministic, not generative:** detection, carry math and fact-check verdicts are tested rules. The only models (speech-to-text, the speaker model) run locally by default.
+- **One thing on the lens:** three lines per card, fitted to 530 px with Even's glyph table; only urgent cards interrupt.
+- **Speech proposes, only a tap acts:** on the exact card you saw (id and revision, on screen ≥ 400 ms), after a 1.2 s cancel window.
+- **Proof over projections:** a paper desk under a fixed rule since Nov 26, journaled, pinned on chain, reported whatever the result.
 
-## Why it is safe
+## What you do with it
 
-- **Testnet or paper only**, enforced in code: every client refuses any host but its testnet, and API wallets and keys can't withdraw. A Hyperliquid mainnet API wallet is only read: taps fill on paper against the live mainnet book, and a test fails on any mainnet request but a read.
-- **The Coinbase trading wallet:** ETH taps can execute as real Base Sepolia (testnet) swaps from a separate Coinbase server wallet, `eyeline-trader` [`0xda00…696c`](https://sepolia.basescan.org/address/0xda00a36db347a2d3d4698D8ee48e5caCD1bD696c), only with `COINBASE_TRADING=1`. A Coinbase policy lets it call only the Uniswap router, approve that router on test USDC/WETH, wrap at most 0.05 test ETH, and sign nothing. Coinbase's rules can't see the swap's recipient inside the router's struct, so EYELINE's code always pays the wallet itself, and a test fails if it doesn't. Testnet pools drift (a bot buys 20 USDC of WETH from this one about every 3 hours): a tap that finds the pool more than 5% from the live price first moves it back with one swap of the wallet's own test funds, then trades (Nov 29: 2,429 → 1,644 with the market at 1,643, then the buy filled at 1,645.42), and `npm run trader:align` does the same by hand. The WETH that moving the pool leaves behind is kept apart from your position. Buys are capped at $5 (`COINBASE_MAX_USD`); Base has no stop orders, so the server watches the stop every minute and sells when the market crosses it (while the server runs). The journal's wallet and the demo wallet never trade.
-- **Both legs or none:** the second leg fails, so the first is unwound; the unwind fails too, so `UNHEDGED` goes to the lens and Telegram, never silently.
-- **The guard never trades by itself. Telegram never trades.** A tap executes only the exact card (id + revision) the wearer saw for ≥ 400 ms, with a 1.2 s cancel window. Legs are capped at $500 each.
-- **A rule check on every decision:** every OPEN and TRIM/CLOSE card shows `within rules` or `BLOCKED:` with the reason (symbol, max size, daily loss from `ALLOWED_SYMBOLS`, `MAX_NOTIONAL_USD`, `DAILY_LOSS_LIMIT_USD`), a blocked card has nothing to tap, and the server checks again at execution. Trims and closes are never blocked.
-- **One action at a time:** while an order is in its cancel window or on its way, another executing tap is refused, so the double tap always cancels the pending one.
-- **No verdicts from synthetic or stale data.**
-- **Decision journal:** every offer, tap, refusal, cancel, fill, unwind, guard and funding settlement goes into a SHA-256 hash chain that `npm run journal:verify` checks. It stores only the wearer's own words. Heads are pinned on Base Sepolia every 15 min (when the journal changed), so a regenerated day fails `npm run journal:proof`. The wallet is locked by a Coinbase policy to 0 ETH self-sends on Base Sepolia (payments and signatures rejected). The server pins its own journal, or asks the watcher to; the lens shows it (tap the Desk view, then tap to pin now).
-- **Privacy:** audio is never stored. Your voiceprint is numbers only, on your own server. Telegram content never goes to an AI.
+**At the desk**
 
-## Built and verified
+| The lens | You | What happens |
+|---|---|---|
+| `SOL CARRY +26% APR NET`: both venues' funding, breakeven, and what the last 24 h actually paid | tap | the framed decision |
+| `▶ OPEN SOL CARRY $200/LEG?`, or you said "put on the SOL carry, 200 a leg" | tap; swipe for $100–$500 a leg | `SENDING 2 LEGS` with 1.2 s to cancel, then `DONE: SOL PAIR OPEN` with both fills |
+| `▶ SOL SHORT LEG 7% FROM LIQ`, with the other leg's PnL | tap; swipe for 50% or close | `DONE: TRIMMED BOTH 25%`, hedge intact |
+| `SOL CARRY FLIPPED -6% APR` | tap | both legs unwound |
+| The Desk view: your pairs, today's funding, the pair nearest liquidation first | tap, then tap | the journal card, then `PINNED ON BASE: BLOCK n` about 10 s later |
 
-TypeScript monorepo: G2 plugin (Even Hub SDK 0.0.16), Node server, MIT-licensed `@eyeline/conversation-kit`.
+**In a meeting**
 
-- **408 unit tests** (kit 108, glasses 17, server 283):
-  - Hyperliquid's official signing vectors
-  - the carry math across 1 h, 4 h, 8 h and continuous funding
-  - both-legs-or-none with refusing venues
-  - adapters against recorded live responses
-  - every desk card fitting 530 px of the G2 font
-  - journal tamper detection
-  - the voice truth table
-  - the pre-trade rule check and one action at a time
-- **19-check end-to-end** over the real WebSocket, including the rule line on every decision, a double tap that cancels inside the window, and a dropped connection resumed mid-conversation.
-- **17-check Desk end-to-end** (18 when a live carry clears the bar, and its card is checked too) on live order books: decision, both fills, guard, trim both, the journal verifying, and it ends with the journal pinned on Base Sepolia (by a separate demo wallet) and checked by `journal:proof`.
-- **Runs on the real glasses runtime in the Even Hub simulator**, with real taps: 11 checks for the café meeting, 10 for the Desk demo through the journal pin.
-- **A reproducible voice-separation evaluation** (`docs/VOICE.md`).
+| What is said | The lens | You |
+|---|---|---|
+| *Them:* "Funding on SOL is negative right now" | `NO: funding is +0.004%/8h`, `source: Bybit`. A NO needs real data for the exact claim; otherwise it shows `??` | glance |
+| *Them:* "Wait, are you still long Solana?" | `Q: your SOL?` with your position | answer with the truth in front of you |
+| *You:* "I'll trim half my SOL into this bounce" | `▶ TRIM 50% SOL?`, reduce-only, `within rules` | tap |
+| *Them:* "I'll trim half my SOL too" | `RAHUL: TRIM 50% SOL`: their trade, told apart by voice, so there is no button | nothing |
+| The meeting ends | `RECAP`: trades, calls, NOs and what you owe | tap, review, tap: the follow-up DM goes out on Telegram, as you |
 
-## Built versus the original spec
+**On Telegram,** which never trades:
+- **The desk:** alerts, `/desk`, `/carry`, `/journal` (the day as CSV, with its Base pin), `/proof` (checks the newest pin on chain).
+- **Meetings:** `/note SOL hold above 230` shows on the lens the next time SOL comes up; `/brief`, `/book`, `/recap` with ✅ Follow-ups done and 🔕 Skip 24h check.
+- **Chats and the pilot:** messages from chats you pick, answered from the lens as you (their text never goes to an AI); `/pilot`, the $5 pilot as a 30-day Stars subscription.
+
+**Gestures** (G2 temples, R1 ring and simulator alike): tap confirms · double tap cancels, and within 1.2 s stops the order · swipe changes size or view · hold dictates a reply · tap-then-hold opens the menu.
+
+| ![A claim checked](https://raw.githubusercontent.com/kaustubh76/Eyeline/main/docs/lens/fact-check.png) | ![The recap](https://raw.githubusercontent.com/kaustubh76/Eyeline/main/docs/lens/recap.png) | ![Pinned on Base](https://raw.githubusercontent.com/kaustubh76/Eyeline/main/docs/lens/journal-pinned.png) |
+|---|---|---|
+| A claim checked against live venues, with its source. | The recap: trades, calls, NOs and what you owe. | The journal pinned on Base Sepolia (here by the demo wallet that test runs use). |
+
+## Tech stack
+
+| Layer | Built with |
+|---|---|
+| Glasses app | TypeScript web app in the Even Realities App's WebView: Even Hub SDK 0.0.16, `@evenrealities/pretext` (G2 glyph metrics), Vite 7, `evenhub-cli`, `evenhub-simulator` |
+| Server | Node.js ≥ 20.17 and TypeScript 5.9; `ws`, one resumable WebSocket per paired device |
+| Speech | Whisper base.en and an int8 WeSpeaker ResNet34, both local on transformers.js; Deepgram streaming when a key is set |
+| Exchanges | Public APIs of Binance, Bybit, OKX, Hyperliquid and Deribit; the Hyperliquid testnet (our EIP-712 signing, checked against Hyperliquid's official vectors; `@noble/*`, `@msgpack/msgpack`); the Deribit testnet |
+| Coinbase | CDP Server Wallet v2 (`@coinbase/cdp-sdk`) on Base Sepolia: one wallet pins the journal, one turns ETH taps into Uniswap v3 swaps (`COINBASE_TRADING=1`), each locked by a Coinbase policy |
+| Telegram | Bot API (command menu, inline buttons, Stars invoices); MTProto through GramJS for your own chats |
+| Tests | Vitest (408 unit tests), end-to-end scripts over the real WebSocket, and the Even Hub simulator driven with real taps |
+| Open source | `@eyeline/conversation-kit` (MIT): speech-to-text adapters, voice separation, detection, the calm card engine and G2 text layout |
+
+**No LLM anywhere:** everything that decides is deterministic, runs without keys and is covered by tests.
+
+## Proof and business
+
+**A live paper desk, reported whatever the result.** Its rule was fixed on Nov 26 at 07:00 UTC, before any result: the top 3 carries that clear the bar, $1,000 a leg on paper twins against live books, held until a flip or the guard.
+- **Checkable without trusting us.** Every event is hash-chained. The chain has been pinned on Base Sepolia every 15 min since Nov 27, 08:02 UTC by the wallet [`0xc05A…F005`](https://sepolia.basescan.org/address/0xc05A91031e1F580071035573dbb0485B35CDF005) ([first pin](https://sepolia.basescan.org/tx/0xca48824cc4e88606f665a6881ccec8db886e32359e260fbea6fb74a0b4810dce)). `npm run journal:proof` checks every pin with no keys; on a fresh clone it checks the [published copy](https://github.com/kaustubh76/Eyeline/tree/main/docs/proof).
+- **As of Nov 29, 09:00 UTC** (the desk keeps running): 21 pairs, net **−$140.70** (funding −$9.39, fees −$39.41, price −$91.86).
+- **Where it went:** the EVAA liquidation, the very moment EYELINE is built for, and fees on pairs closed by flips read within minutes of a top-of-hour settlement, when one reading swings (JUP and WLFI were back to +17% and +34% APR within 20 minutes). So the product's flip card should wait for a second reading; the experiment keeps its rule. We also found, fixed and disclosed three bugs in our own experiment, without rewriting the journal ([full record](https://github.com/kaustubh76/Eyeline/blob/main/docs/BUSINESS.md#7-proof)).
+
+**Business:**
+- **The pilot:** $5 a month in Telegram Stars (`/pilot`), so willingness to pay is counted in the product.
+- **What scales:** broker and builder rebates; OKX's AI Builder program advertises 35–50% of fees ([OKX](https://www.okx.com/en-us/agent-tradekit/builder)). 3 pairs at $1,000 a leg, rotated weekly, route $48,000 a month: $24 of fees, so $8.40 of rebates at 35%, above the pilot price ($84 at $10,000 a leg).
+- **Competition:** scanners see many venues but execute nothing; liquidation guards see one venue, so they can't guard a pair.
+- **Demand, honestly:** no paying users yet; the pilot is how we'll measure it.
+
+## Hackathon requirements
+
+| The brief asks for | Where it is |
+|---|---|
+| A public repo whose README explains setup | [github.com/kaustubh76/Eyeline](https://github.com/kaustubh76/Eyeline), README › [Try it](https://github.com/kaustubh76/Eyeline#try-it): the terminal (no keys, 60 s), the Even Hub simulator, G2 |
+| A demo video of up to 3 minutes | ▶ _link added after recording_ (Even Hub simulator) |
+| The problem, who it's for, how it works, the track | This page |
+| What existed before Nov 23 | README › [What existed before Nov 23](https://github.com/kaustubh76/Eyeline#what-existed-before-nov-23) |
+| A core integration on the track's apps | **03:** Binance, Bybit and OKX (live funding and books); Coinbase (two CDP wallets on Base Sepolia); Deribit, Coinbase's derivatives venue (a real testnet leg). **01:** a Telegram bot and your own account |
+| Money safety | Below |
+| Optional: feature requests | Below |
+| Optional: a packaged `.ehpk` | `npm run pack` builds one for your own server's URL (the server holds the keys) |
+
+### Money safety and privacy
+
+- **Testnet, paper or read-only, enforced in code:** every exchange client refuses any host but its testnet; API keys and wallets can trade, not withdraw. A Hyperliquid mainnet key is only read (taps fill on paper against its live book), and a test fails on any other mainnet request.
+- **No user funds:** EYELINE's Coinbase wallets hold test ETH and USDC only. Coinbase policies limit the journal wallet to 0 ETH sends to itself, and the trading wallet to Uniswap router swaps (wrapping ≤ 0.05 test ETH); neither can sign messages. EYELINE's code caps each buy at $5.
+- **Only a tap acts,** on the card you saw, with a 1.2 s cancel, one action at a time, legs ≤ $500. The guard and Telegram never trade.
+- **A rule check on every decision:** `within rules` or `BLOCKED:` with the reason (symbol, size, daily loss), checked again at execution.
+- **No advice:** cards show computed facts with sources; every trade comes from your words or the desk's published rule, and needs your tap.
+- **Privacy:** audio is never stored; your voiceprint is numbers on your server, deletable; Telegram text never goes to an AI; keys stay in the server's gitignored `.env`.
+
+### Judging criteria, and where to look
+
+| Criterion | Look at |
+|---|---|
+| Usefulness on G2 · 30% | The leg guard: the costly moment away from a screen, which our own desk lived |
+| Read and write · 25% | One tap, both legs on two venues; a sentence becomes a framed decision |
+| Technical execution · 20% | 408 unit tests; e2e 19 checks, Desk e2e 17 on live books, simulator 11 + 10 |
+| UX for display and voice · 15% | Three lines at 530 px, one card at a time; *their* "trim half" never becomes your trade |
+| Business potential and safety · 10% | The Stars pilot and rebates; testnet or paper, enforced in code; an on-chain journal |
+
+### Feature requests
+
+1. **Even Hub:** change a container's border or visibility without a full page rebuild.
+2. **Even Hub:** document what `speakerRole` and the per-frame `direction` tag mean on G2 (and emit them in the simulator), or expose a wearer-speech flag. We built our own voice separation to tell the wearer apart.
+3. **Even Hub:** a small persistent tile while a plugin is in the background, so "3 pairs, nearest liquidation 14%" stays glanceable.
+4. **Bybit:** an endpoint that says whether an account may place orders. Today, only an order reveals a regional block (10024).
+5. **Telegram:** Bot API read and reply access to private chats the user picks, without Premium.
+
+## Built versus our original spec
 
 | Original spec | Built | Why |
 |---|---|---|
-| Lens lines of 32 ASCII characters | lines fitted to 530 px of the G2 font, with glyphs verified on G2 (`▶ ▼ ●`) | measured on the real font, so cards use the whole width |
-| `CALL` / `FAILED` / "SENDING in 3s" | `OPEN …?` / `NOT SENT` / `SENDING` with a 1.2 s cancel | the documented cancel window; a double tap still cancels |
-| First voice = you, a Swap button, diarization | your enrolled voiceprint | 186 of 192 sentences right with perfect transcripts and 59 of 59 through local Whisper, on synthesized voices (`docs/VOICE.md`) |
-| Binance testnet only | HL paper on the live mainnet book, the Coinbase wallet (Base Sepolia swaps), and the Hyperliquid, Bybit, Binance and Deribit testnets | Bybit refuses this account's orders (10024) and binance.com is unreachable here; every venue sits behind one interface |
-| Claude gist via OpenRouter | a deterministic gist | no model in the loop, no key needed |
-| Tracks 03 + 04, $15 and $99 plans | Tracks 03 + 01 and Best Telegram integration, the $5 pilot | chosen during the build week |
-| One verify script | `npm run e2e` (19 checks), `npm run e2e:sim` (11), `npm run e2e:desk` (17–18) | each runs on the real protocol or the real glasses runtime |
+| Lines of 32 ASCII characters | Lines fitted to 530 px of the G2 font | Cards use the full width |
+| `CALL` / `FAILED` / "SENDING in 3s" | `OPEN …?` / `NOT SENT` / `SENDING`, 1.2 s to cancel | The documented cancel window |
+| First voice = you, plus a Swap button | Your enrolled voiceprint | The other person's lines raised 1 trade card instead of 48; 186 of 192 sentences right, on synthesized voices ([VOICE.md](https://github.com/kaustubh76/Eyeline/blob/main/docs/VOICE.md)) |
+| Binance testnet only | HL paper on the live mainnet book, Coinbase swaps on Base Sepolia, and four testnets | Bybit refuses this account (10024); binance.com is unreachable here |
+| A Claude gist via OpenRouter | A deterministic gist | No model, no key |
+| Tracks 03 + 04, $15 and $99 plans | Tracks 03 + 01 + Best Telegram, the $5 pilot | Chosen during the week |
+| One verify script | `e2e` (19 checks), `e2e:sim` (11), `e2e:desk` (17–18) | The real protocol and the real glasses runtime |
 
-## What existed before Nov 23
+## Try and verify
 
-Nothing in this repository: all code was written during the build week. The open-source libraries, Even Realities' packages and the models it uses are listed in the README ("What existed before Nov 23").
+```bash
+npm install && npm test   # 408 unit tests
+npm run demo              # a meeting through the real pipeline, frame by frame (no keys)
+npm run desk              # the live funding board across 5 venues (no keys)
+npm run journal:proof     # every pin on Base Sepolia against the journal (no keys)
+```
 
-## Feature requests (up to 5)
-
-1. **Even Hub:** change a container's border or visibility without a full page rebuild.
-2. **Even Hub:** document what `speakerRole` and the per-frame `direction` tag mean on G2 (and emit them in the simulator), or expose a wearer-speech flag. Every listening app has to tell the wearer apart, and we built our own voice separation to do it.
-3. **Even Hub:** a small persistent tile while a plugin is not in the foreground. The Desk's "3 pairs, nearest liquidation 14%" should stay glanceable.
-4. **Bybit:** an endpoint that says whether an account may place orders; today only an order reveals a regional block (10024).
-5. **Telegram:** Bot API read/reply access to user-chosen private chats without Premium.
-
-## Links
-
-- Repository: https://github.com/kaustubh76/Eyeline (README → "Try it")
-- Setup, no keys: `npm install` · `npm test` · `npm run demo`
-- Business case: `docs/BUSINESS.md`
-- Demo video: _add link_
-- Package: `apps/glasses/eyeline.ehpk` built with `npm run pack` (optional)
+**Limitations:** from our network, Bybit refuses this account's orders (10024), OKX doesn't answer and binance.com only sometimes, so they trade on paper; we never route around a block. Paper twins don't model queue position or partial fills, and testnet funding is synthetic, so funding is booked from mainnet settlements. A G2 app shows nothing while in the background (feature request 3).
