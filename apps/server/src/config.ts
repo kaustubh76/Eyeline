@@ -18,6 +18,16 @@ const flag = (k: string, d = false): boolean => {
   const v = env(k);
   return v === undefined ? d : v === '1' || v.toLowerCase() === 'true' || v.toLowerCase() === 'on';
 };
+/** An http(s) origin on this machine only (a local test double), else undefined. */
+export const loopbackOrigin = (v: string | undefined): string | undefined => {
+  if (!v) return undefined;
+  try {
+    const u = new URL(v);
+    return (u.protocol === 'http:' || u.protocol === 'https:') && ['127.0.0.1', 'localhost', '[::1]'].includes(u.hostname) ? u.origin : undefined;
+  } catch {
+    return undefined;
+  }
+};
 
 export function loadConfig() {
   return {
@@ -168,6 +178,12 @@ export function loadConfig() {
     telegram: {
       botToken: env('TELEGRAM_BOT_TOKEN'),
       chatId: env('TELEGRAM_CHAT_ID'),
+      /**
+       * Tests only (npm run e2e:telegram): a local Bot API double. Honoured only on
+       * this machine (127.0.0.1, localhost, [::1]), so the token never goes anywhere
+       * but api.telegram.org or here.
+       */
+      apiBase: loopbackOrigin(env('TELEGRAM_API_BASE')),
       /** Your own account (MTProto). App registered as "EYELINE (Unofficial)". */
       apiId: num('TELEGRAM_API_ID', 0),
       apiHash: env('TELEGRAM_API_HASH'),

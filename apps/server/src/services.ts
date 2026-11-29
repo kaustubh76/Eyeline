@@ -146,7 +146,8 @@ export async function buildServices(config: Config, rootDir: string, log: (m: st
       : null;
   const agenda = new AgendaChain([...(google ? [google] : []), new LocalAgenda(join(dataDir, 'agenda.json'))]);
 
-  const bot = config.telegram.botToken ? new TelegramBot({ botToken: config.telegram.botToken, chatId: config.telegram.chatId, store, log }) : null;
+  if (process.env['TELEGRAM_API_BASE'] && !config.telegram.apiBase) log('telegram: TELEGRAM_API_BASE ignored (only a Bot API double on this machine is allowed)');
+  const bot = config.telegram.botToken ? new TelegramBot({ botToken: config.telegram.botToken, chatId: config.telegram.chatId, store, log, apiBase: config.telegram.apiBase }) : null;
   const tgUser =
     config.telegram.apiId && config.telegram.apiHash && config.telegram.session
       ? new TelegramUser({ apiId: config.telegram.apiId, apiHash: config.telegram.apiHash, session: config.telegram.session, watch: config.telegram.watch, myNames: config.telegram.myNames, log })

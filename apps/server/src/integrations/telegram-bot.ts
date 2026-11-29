@@ -101,6 +101,10 @@ export interface TelegramBotOptions {
   store: Store;
   log?: (msg: string) => void;
   fetchImpl?: typeof fetch;
+  /** The Bot API's origin: https://api.telegram.org, or a local double (TELEGRAM_API_BASE, loopback only). */
+  apiBase?: string;
+  /** Wait after a failed poll (ms). */
+  pollRetryMs?: number;
 }
 
 /**
@@ -114,14 +118,18 @@ export class TelegramBot {
   private polling = false;
   private lastSent = 0;
   private readonly f: typeof fetch;
+  private readonly base: string;
   private commands = new Map<string, CommandHandler>();
   private callbacks = new Map<string, CallbackHandler>();
+  /** The last polling failure, logged once until polling works again. */
+  private pollError: string | null = null;
 
   constructor(private readonly o: TelegramBotOptions) {
     const saved = o.store.read<{ chatId?: string; offset?: number }>('telegram-bot.json', {});
     this.chatId = o.chatId ?? saved.chatId;
     this.offset = saved.offset ?? 0;
     this.f = o.fetchImpl ?? fetch;
+    this.base = (o.apiBase ?? 'https://api.telegram.org').replace(/\/+$/, '');
   }
 
   get linked(): boolean {
@@ -222,7 +230,7 @@ export class TelegramBot {
       form.set('caption', caption.slice(0, 1000));
       form.set('parse_mode', 'HTML');
     }
-    const res = await this.f(`https://api.telegram.org/bot${this.o.botToken}/sendDocument`, { method: 'POST', body: form, signal: AbortSignal.timeout(20_000) });
+    const res = await this.f(`${this.base}/bot${this.o.botToken}/sendDocument`, { method: 'POST', body: form, signal: AbortSignal.timeout(20_000) });
     const j = (await res.json()) as { ok: boolean; description?: string };
     if (!j.ok) throw new Error(`Telegram sendDocument: ${j.description ?? res.status}`);
   }
@@ -233,7 +241,7 @@ export class TelegramBot {
 
   private async call<T>(method: string, body: unknown, timeoutMs = 15_000): Promise<T> {
     for (let attempt = 0; ; attempt++) {
-      const res = await this.f(`https://api.telegram.org/bot${this.o.botToken}/${method}`, {
+      const res = await this.f(`${this.base}/bot${this.o.botToken}/${method}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(body),
@@ -262,16 +270,25 @@ export class TelegramBot {
 
   private async loop(): Promise<void> {
     while (this.polling) {
+      let updates: Update[];
       try {
-        const updates = await this.call<Update[]>('getUpdates', { offset: this.offset, timeout: 25, allowed_updates: ['message', 'callback_query', 'pre_checkout_query'] }, 35_000);
-        for (const u of updates) {
-          this.offset = u.update_id + 1;
-          await this.handle(u).catch((e) => this.o.log?.(`telegram: ${(e as Error).message}`));
-        }
-        if (updates.length) this.persist();
-      } catch {
-        if (this.polling) await sleep(3000);
+        updates = await this.call<Update[]>('getUpdates', { offset: this.offset, timeout: 25, allowed_updates: ['message', 'callback_query', 'pre_checkout_query'] }, 35_000);
+      } catch (e) {
+        // Said once, not every 3 s: a webhook set by another app, a second poller (409) or a revoked token
+        // would otherwise leave the bot silent with nothing in the log.
+        const why = ((e as Error)?.message ?? String(e)).slice(0, 160);
+        if (why !== this.pollError) this.o.log?.(`telegram: polling failed (${why}); retrying every ${(this.o.pollRetryMs ?? 3000) / 1000} s`);
+        this.pollError = why;
+        if (this.polling) await sleep(this.o.pollRetryMs ?? 3000);
+        continue;
       }
+      if (this.pollError) this.o.log?.('telegram: polling again');
+      this.pollError = null;
+      for (const u of updates) {
+        this.offset = u.update_id + 1;
+        await this.handle(u).catch((e) => this.o.log?.(`telegram: ${(e as Error).message}`));
+      }
+      if (updates.length) this.persist();
     }
   }
 
@@ -290,11 +307,16 @@ export class TelegramBot {
     }
     if (u.callback_query) {
       const q = u.callback_query;
-      if (!this.chatId || String(q.message?.chat.id) !== this.chatId) return;
+      const prefix = (q.data ?? '').split(':')[0] ?? '';
+      if (!this.chatId || String(q.message?.chat.id) !== this.chatId) {
+        this.o.log?.(`telegram: a ${prefix} button from another chat ignored (EYELINE answers only the linked chat)`);
+        return;
+      }
       const data = q.data ?? '';
-      const h = this.callbacks.get(data.split(':')[0] ?? '');
+      const h = this.callbacks.get(prefix);
       const toast = h ? await h(data, q.message?.message_id).catch((e) => `Failed: ${(e as Error).message}`) : 'Unknown action';
       await this.call('answerCallbackQuery', { callback_query_id: q.id, text: (toast ?? 'Done').slice(0, 190) }).catch(() => undefined);
+      this.o.log?.(`telegram: ${prefix} button answered`);
       return;
     }
     const m = u.message;
@@ -305,6 +327,7 @@ export class TelegramBot {
     if (cmd === 'start') {
       if (this.chatId && this.chatId !== chat) {
         await this.call('sendMessage', { chat_id: chat, text: 'This EYELINE server is linked to another chat.' }).catch(() => undefined);
+        this.o.log?.('telegram: /start from another chat refused (linked to one chat)');
         return;
       }
       if (!this.chatId) {
@@ -313,9 +336,19 @@ export class TelegramBot {
         this.o.log?.(`Telegram linked to chat ${chat}`);
       }
       await this.send(['<b>EYELINE is linked.</b>', 'Recaps of your conversations land here, with one-tap follow-ups.', '', this.helpText()].join('\n'));
+      this.o.log?.('telegram: /start answered');
       return;
     }
-    if (chat !== this.chatId) return;
+    if (!this.chatId) {
+      // Nothing is linked yet: say how, instead of staying silent (no data goes to an unlinked chat).
+      await this.call('sendMessage', { chat_id: chat, text: 'Send /start first: EYELINE answers only the chat that sent it.' }).catch(() => undefined);
+      this.o.log?.(`telegram: /${cmd} before /start: asked for /start`);
+      return;
+    }
+    if (chat !== this.chatId) {
+      this.o.log?.(`telegram: /${cmd} from another chat ignored (EYELINE answers only the linked chat)`);
+      return;
+    }
     if (cmd === 'help') {
       await this.send(
         [
@@ -324,11 +357,14 @@ export class TelegramBot {
           this.helpText(),
         ].join('\n'),
       );
+      this.o.log?.('telegram: /help answered');
       return;
     }
     const h = this.commands.get(cmd);
     const reply = h ? await h(rest.join(' ')).catch((e) => `Failed: ${escapeHtml((e as Error).message)}`) : `Unknown command /${escapeHtml(cmd)}`;
     if (reply) await this.send(reply);
+    // The command's name only, never what was typed after it.
+    this.o.log?.(`telegram: /${h ? cmd : 'unknown'} answered`);
   }
 
   /** Send to the linked chat. Buttons go on the last chunk. Returns that message's id. */
@@ -340,7 +376,7 @@ export class TelegramBot {
       const wait = this.lastSent + 1100 - Date.now();
       if (wait > 0) await sleep(wait);
       const last = i === chunks.length - 1;
-      const r = await this.call<{ message_id: number }>('sendMessage', {
+      const r = await this.htmlCall<{ message_id: number }>('sendMessage', {
         chat_id: this.chatId,
         text: chunks[i],
         parse_mode: 'HTML',
@@ -355,7 +391,7 @@ export class TelegramBot {
 
   async edit(messageId: number, html: string, buttons?: InlineButton[][]): Promise<void> {
     if (!this.chatId) return;
-    await this.call('editMessageText', {
+    await this.htmlCall('editMessageText', {
       chat_id: this.chatId,
       message_id: messageId,
       text: chunkHtml(html)[0],
@@ -364,4 +400,31 @@ export class TelegramBot {
       reply_markup: { inline_keyboard: (buttons ?? []).map((row) => row.map((b) => (b.url ? { text: b.text, url: b.url } : { text: b.text, callback_data: (b.data ?? '').slice(0, 64) }))) },
     }).catch(() => undefined);
   }
+
+  /**
+   * A call carrying HTML text. Telegram refuses the whole message over one
+   * unescaped "<" or "&"; then it goes once more as plain text, so a formatting
+   * slip never silences a command (the log says so, to fix the HTML).
+   */
+  private async htmlCall<T>(method: string, body: { text?: string; parse_mode?: string } & Record<string, unknown>): Promise<T> {
+    try {
+      return await this.call<T>(method, body);
+    } catch (e) {
+      const why = (e as Error).message;
+      if (!/can't parse entities/i.test(why)) throw e;
+      this.o.log?.(`telegram: ${method} refused its HTML (${why.slice(0, 120)}); sent as plain text`);
+      return this.call<T>(method, { ...body, text: plainText(body.text ?? ''), parse_mode: undefined });
+    }
+  }
+}
+
+/** Telegram HTML as plain text: its tags dropped, entities decoded. */
+export function plainText(html: string): string {
+  return html
+    .replace(/<\/?(?:b|strong|i|em|u|ins|s|strike|del|a|code|pre|tg-spoiler|span|blockquote)(?:\s[^>]*)?>/gi, '')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&#(\d+);/g, (_, n: string) => String.fromCodePoint(Number(n)))
+    .replace(/&amp;/g, '&');
 }
