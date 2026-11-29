@@ -1,4 +1,4 @@
-# EYELINE
+![EYELINE](https://raw.githubusercontent.com/kaustubh76/Eyeline/main/docs/brand/eyeline-logo.png)
 
 **Earn the funding spread across five exchanges and never lose one leg of the hedge, from your glasses, even mid-meeting.**
 
