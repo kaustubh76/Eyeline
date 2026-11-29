@@ -209,7 +209,7 @@ flowchart LR
 ## Verify
 
 ```bash
-npm test          # 419 unit tests: kit 108, glasses 17, server 294 (incl. Hyperliquid's official signing vectors, the pre-trade rule check, the proof that HL paper only ever reads mainnet, the swap wallet paying only itself, the voice truth table, the carry math, both-legs-or-none, and journal tamper checks)
+npm test          # 421 unit tests: kit 108, glasses 17, server 296 (incl. Hyperliquid's official signing vectors, the pre-trade rule check, the proof that HL paper only ever reads mainnet, the swap wallet paying only itself, the voice truth table, the carry math, both-legs-or-none, and journal tamper checks)
 npm run typecheck
 npm run e2e       # 19 checks over the real WebSocket protocol, incl. the rule line on every decision, a double tap that cancels inside the window, and a socket killed mid-conversation and resumed
 npm run e2e:desk  # 17 checks, 18 when a live carry clears the bar (its card is checked too): Desk demo over the WebSocket on live books - two-leg decision, fills, guard, trim both, journal verifies, then pinned on Base Sepolia and checked by journal:proof
