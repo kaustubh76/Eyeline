@@ -102,6 +102,7 @@ The rule itself did not change, and nothing was rewritten: the journal is append
 | Nov 27 11:15 | 7 opened, 4 closed by the rule. JUP and WLFI opened at 07:22 and closed on flips at 08:01, 39 min in (−$6.24 together). NEAR and TRUMP took the free slots. CC, NEAR and TRUMP are open | −$14.92 | −$10.62 | −$74.18 | **−$99.72** | verifies |
 | Nov 28 08:16 | 9 opened, 9 closed by the rule, plus the 2 void pairs, not counted. Since 11:15, CC, NEAR, TRUMP, WLD and XPL closed on flips. None open; the rule refills at its next 30-min check | −$14.05 | −$17.52 | −$77.07 | **−$108.65** | verifies |
 | Nov 29 04:30 | 18 opened, 17 closed by the rule, plus the 2 void pairs, not counted. Since Nov 28 08:16: 9 opened, 8 closed on flips after 0.5 to 5.6 h, none liquidated. TRUMP is open (since Nov 28 22:05) | −$10.47 | −$34.44 | −$89.63 | **−$134.58** | verifies |
+| Nov 29 09:00 | 21 opened, 19 closed by the rule, plus the 2 void pairs, not counted. Since 04:30, WLFI, XPL and XMR opened; TRUMP (after 9.9 h) and XMR (after 0.8 h) closed on flips at 08:01:15 and 09:00:15, each within 75 s after a top-of-hour settlement. WLFI and XPL are open | −$9.39 | −$39.41 | −$91.86 | **−$140.70** | verifies |
 
 The desk keeps running after this row; `npm run desk:run -- --status` prints the live total.
 
