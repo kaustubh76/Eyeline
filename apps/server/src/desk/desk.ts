@@ -209,6 +209,9 @@ export class Desk {
     const hs = await this.health();
     for (const h of hs) {
       const id = h.pair.id;
+      // The desk demo's scripted shock is not the market: an experiment pair in that coin raises no
+      // guard or flip from it (no card to tap, no Telegram alert), and its exits wait it out too.
+      if (h.pair.tag && this.board.isShocked(h.pair.symbol)) continue;
       const level = h.level;
       const before = this.levels.get(id) ?? 'ok';
       this.levels.set(id, level);
@@ -370,9 +373,9 @@ export class Desk {
   }
 
   /** The carry worth a lens card right now, if any (net, breakeven and 24 h realized rules). */
-  async best(sizeUsd = this.sizeUsd): Promise<{ carry: Carry; realized24hAprPct: number } | null> {
-    for (const c of await this.opportunities(5, sizeUsd)) {
-      if (!cardWorthy(c)) continue;
+  async best(sizeUsd = this.sizeUsd, o: { exclude?: ReadonlySet<string> } = {}): Promise<{ carry: Carry; realized24hAprPct: number } | null> {
+    for (const c of await this.opportunities(5 + (o.exclude?.size ?? 0), sizeUsd)) {
+      if (!cardWorthy(c) || o.exclude?.has(c.symbol)) continue;
       // A pair is only offered if both legs can be managed later: a venue that failed to load in
       // the last 10 minutes could leave a trim with one leg done (UNHEDGED).
       if (this.board.shaky(c.short.venue) || this.board.shaky(c.long.venue)) continue;

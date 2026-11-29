@@ -181,8 +181,9 @@ export class DeskLens {
   }
 
   /**
-   * Desk demo for the video: the desk view, then a pair decision for SOL
-   * (real testnet legs where configured); after it opens, a scripted price
+   * Desk demo for the video: the desk view, then a pair decision in a coin no
+   * open pair holds (SOL on real testnet legs where configured, else the best
+   * carry), so the shock never touches another pair; after it opens, a scripted price
    * shock labelled DEMO walks the short leg to 7% from its liquidation so the
    * guard fires. Waits for the wearer's taps; the shock is cleared after.
    * True when it ran to the end (both legs trimmed).
@@ -200,10 +201,20 @@ export class DeskLens {
     if (!recent) {
       // Two real testnet legs configured: SOL across them (real orders on camera). Otherwise the
       // product's own flow: the best carry that clears the bar, as a card; its tap brings the decision.
-      const venues = this.demoVenues('SOL');
-      const best = venues ? null : await this.desk.best().catch(() => null);
+      // Never a coin an open pair (the experiment's included) already holds: the shock moves every
+      // pair in its coin.
+      const held = new Set(this.desk.openPairs().map((p) => p.symbol));
+      const venues = held.has('SOL') ? undefined : this.demoVenues('SOL');
+      const best = venues ? null : await this.desk.best(undefined, { exclude: held }).catch(() => null);
       if (best) this.host.push(carryCard(best.carry, this.host.nowMs(), { sizeUsd: 200, realized24hAprPct: best.realized24hAprPct }));
-      else await this.offer('SOL', 200, { venues, byVoice: false });
+      else {
+        const symbol = held.has('SOL') ? (await this.desk.opportunities(5 + held.size).catch(() => [])).find((c) => !held.has(c.symbol))?.symbol : 'SOL';
+        if (!symbol) {
+          this.host.toast('desk demo: every coin with a carry already has a pair');
+          return false;
+        }
+        await this.offer(symbol, 200, { venues, byVoice: false });
+      }
     }
     if (!(await waitFor(() => Boolean(fresh()), 60_000))) {
       this.host.toast('desk demo: no pair opened');

@@ -6,7 +6,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { FundingBoard } from '../src/desk/board.js';
 import { aprPct, bestCarry, cardWorthy, DEFAULT_PARAMS, evaluate, hourly, rankHedgeVenues, realizedAprPct, scan, walk, withBooks } from '../src/desk/carry.js';
 import { PaperBook, PaperVenue, liqEstimate } from '../src/desk/paper.js';
-import { statusCard } from '@eyeline/conversation-kit';
+import { statusCard, type Card } from '@eyeline/conversation-kit';
 import { Desk, type DeskEvent } from '../src/desk/desk.js';
 import { DeskLens, type DeskHost } from '../src/desk/lens.js';
 import { commonLot, PairBook, PairExecutor, pairHealth, roundLot, type Pair } from '../src/desk/pairs.js';
@@ -719,6 +719,56 @@ describe('paper liquidation and the experiment rule', () => {
     expect(await desk.best()).toBeNull();
     later(11 * 60_000);
     expect((await desk.best())?.carry.symbol).toBe('SOL');
+  });
+
+  it('the Desk demo offers a coin no open pair holds, so its shock never moves another pair', async () => {
+    const { board, journal, desk } = deskRig();
+    await board.refresh();
+    const st = desk.startExperiment(3, 200);
+    const o = await desk.exec.open(carryFor(), 200, { clientId: 'exp4', actor: 'cli', tag: st.tag });
+    if (!o.ok) throw new Error(o.error);
+    vi.spyOn(desk, 'opportunities').mockResolvedValue([carryFor(), { ...carryFor(), symbol: 'ETH' }]);
+    let realized = 30;
+    (desk as unknown as { realizedApr: () => Promise<number> }).realizedApr = async () => realized;
+    expect((await desk.best())?.carry.symbol).toBe('SOL'); // the best carry is the experiment's coin
+    expect((await desk.best(undefined, { exclude: new Set(['SOL']) }))?.carry.symbol).toBe('ETH');
+    const pushed: Card[] = [];
+    const host: DeskHost = {
+      push: (c) => void pushed.push(c),
+      result: () => undefined,
+      toast: () => undefined,
+      undo: async () => ({ go: true }),
+      clientId: (id) => `c-${id}`,
+      nowMs: () => Date.now(),
+      session: () => undefined,
+      budget: () => null,
+      spent: () => undefined,
+      journal,
+      log: () => undefined,
+    };
+    expect(await new DeskLens(desk, host).demo(async () => false)).toBe(false); // nobody tapped
+    expect(pushed.slice(1).map((c) => c.title).join(' | ')).toMatch(/^ETH /);
+    // No carry clears the bar: the fallback is SOL, unless a pair holds SOL - then the best coin no pair holds.
+    realized = 0;
+    pushed.length = 0;
+    await new DeskLens(desk, host).demo(async () => false);
+    expect(pushed.slice(1).map((c) => c.title).join(' | ')).toMatch(/^ETH /);
+    expect(pushed.slice(1).some((c) => /SOL/.test(c.title))).toBe(false);
+  });
+
+  it("the demo's shock raises no guard for an experiment pair, only for the wearer's pair in that coin", async () => {
+    const { board, desk, events } = deskRig();
+    await board.refresh();
+    const st = desk.startExperiment(3, 200);
+    const e = await desk.exec.open(carryFor(), 200, { clientId: 'exp5', actor: 'cli', tag: st.tag });
+    const l = await desk.exec.open(carryFor(), 200, { clientId: 'lens5', actor: 'lens' });
+    if (!e.ok || !l.ok) throw new Error('open failed');
+    board.setDemoShock('SOL', 1.25);
+    await desk.tick();
+    const guards = events.filter((x): x is Extract<DeskEvent, { type: 'guard' }> => x.type === 'guard');
+    expect(guards.map((g) => g.h.pair.id)).toEqual([l.pair.id]);
+    expect(desk.pairs.get(e.pair.id)!.status).toBe('open');
+    board.setDemoShock('SOL', 1);
   });
 
   it('catches a wick between samples from mark-price candles, and takes back funding booked after it', async () => {
