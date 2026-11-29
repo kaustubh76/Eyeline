@@ -161,8 +161,15 @@ describe('BybitTestnet: safety rails', () => {
     let n = 0;
     const { ex, calls } = make({ '/v5/position/list': () => (n++ === 0 ? err(10002, 'invalid request, please check your server timestamp') : { list: [] }) });
     expect(await ex.getPositions()).toEqual([]);
-    expect(n).toBe(2);
-    expect(calls.filter((c) => c.url.pathname === '/v5/market/time')).toHaveLength(2);
+    expect(n).toBe(2); // retried once
+    // The behaviour, not the sample count: clockOffset takes a second sample when a round trip
+    // is slow, which a busy machine can make even an instant fake endpoint.
+    const paths = calls.map((c) => c.url.pathname).filter((p) => p === '/v5/market/time' || p === '/v5/position/list');
+    const first = paths.indexOf('/v5/position/list');
+    const retry = paths.indexOf('/v5/position/list', first + 1);
+    expect(paths.slice(0, first)).toContain('/v5/market/time'); // synced before the first signed call
+    expect(retry).toBeGreaterThan(first);
+    expect(paths.slice(first + 1, retry)).toContain('/v5/market/time'); // re-synced between the rejection and the retry
   });
 
   it('turns venue errors into short, readable reasons', async () => {
