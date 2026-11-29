@@ -103,12 +103,23 @@ export function findNumbers(text: string): NumberHit[] {
   return out;
 }
 
+/** The number right after the first match of `re` (a few characters at most), if any. */
 function numberAfter(text: string, re: RegExp): number | undefined {
   const m = re.exec(text);
   if (!m) return undefined;
   const rest = text.slice(m.index + m[0].length, m.index + m[0].length + 24);
   const n = findNumbers(rest).find((h) => !h.percent && h.index <= 3);
   return n?.value;
+}
+
+/** The number right after any match of `re` (global): "looking at ETH ... long here at 3,412" reads 3,412. */
+function numberAfterAny(text: string, re: RegExp): number | undefined {
+  for (const m of text.matchAll(re)) {
+    const rest = text.slice(m.index + m[0].length, m.index + m[0].length + 24);
+    const n = findNumbers(rest).find((h) => !h.percent && h.index <= 3);
+    if (n) return n.value;
+  }
+  return undefined;
 }
 
 /* ------------------------------ patterns ------------------------------ */
@@ -121,7 +132,7 @@ const SHORT_INTENT = /\b(going short|get short|getting short|short|shorting|fade
 const PAST_STATE = /\b(was|were|had been|used to be|went|got)\s+(long|short)\b/;
 /** Everyday idioms that contain trading words but never mean a trade. */
 const IDIOMS =
-  /\b(as long as|how long|so long|long time|long[- ]term|before long|all day long|long story|long run|in short|short[- ]term|short notice|falls? short|short of|cut short|for short|short while|shortlist|buy (you|me|him|her|them|us|a round|coffee|lunch|dinner|drinks)|sell (you|me|him|her|them|us) on)\b/g;
+  /\b(as long as|how long|so long|long time|long[- ]term|before long|all day long|long story|long run|in short|short[- ]term|short notice|falls? short|short of|short on|cut short|for short|short while|shortlist|buy (you|me|him|her|them|us|a round|coffee|lunch|dinner|drinks)|sell (you|me|him|her|them|us) on|close to (buying|selling|longing|shorting|adding|getting|going|trimming|cutting)|close to|closer|closely|close call|close friends?|close by|up close)\b/g;
 const MANAGE_RE =
   /\b(trim|trimming|take profit|taking profit|take some off|cut|cutting|reduce|reducing|sell|selling|close|closing|exit|exiting|get out of|getting out of)\b/;
 const CLOSE_RE = /\b(close|closing|exit|exiting|get out of|getting out of|sell all|sell everything|dump all)\b/;
@@ -174,15 +185,25 @@ function deskIntent(lower: string, firstPerson: boolean, negated: boolean, quest
   return null;
 }
 
-/** Fraction of a position the speaker means, parsed before deciding trim vs close. */
-export function fractionOf(lower: string): { fraction: number; explicit: boolean } {
-  const pct = /(\d{1,3}(?:\.\d+)?)\s?(%|percent)/.exec(lower);
+/**
+ * Fraction of a position the speaker means, parsed before deciding trim vs
+ * close. With `from` (where the trim word is), only that clause counts:
+ * "trim my SOL, it's up 40% this week" is a trim of half, not 40%.
+ */
+export function fractionOf(lower: string, from?: number): { fraction: number; explicit: boolean } {
+  let scope = lower;
+  if (from !== undefined) {
+    const tail = lower.slice(from);
+    scope = (tail.split(/[,;:]|\b(?:it's|its|it is|because|since|which|as it|now that|while|after it)\b/)[0] ?? tail).slice(0, 48);
+  }
+  const pct = /(\d{1,3}(?:\.\d+)?)\s?(%|percent)/.exec(scope);
   if (pct) return { fraction: Math.min(1, Math.max(0.01, Number(pct[1]) / 100)), explicit: true };
-  if (/\bthree quarters\b/.test(lower)) return { fraction: 0.75, explicit: true };
-  if (/\bhalf\b/.test(lower)) return { fraction: 0.5, explicit: true };
-  if (/\b(a |one )?third\b/.test(lower)) return { fraction: 1 / 3, explicit: true };
-  if (/\b(a |one )?quarter\b/.test(lower)) return { fraction: 0.25, explicit: true };
-  if (/\b(all|everything|whole|entire|full)\b/.test(lower)) return { fraction: 1, explicit: true };
+  if (/\bthree quarters\b/.test(scope)) return { fraction: 0.75, explicit: true };
+  // "half an hour", "this quarter" are times, not sizes.
+  if (/\bhalf\b(?! (an |past )?hour| time| past)/.test(scope)) return { fraction: 0.5, explicit: true };
+  if (/\b(a|one) third\b|\bthird of\b|\bone-third\b/.test(scope)) return { fraction: 1 / 3, explicit: true };
+  if (/\b(a|one) quarter\b|\bquarter of\b/.test(scope)) return { fraction: 0.25, explicit: true };
+  if (/\b(all|everything|whole|entire|full)\b/.test(scope)) return { fraction: 1, explicit: true };
   return { fraction: 0.5, explicit: false };
 }
 
@@ -238,7 +259,7 @@ export function detect(text: string, speaker: SpeakerRole): Detection[] {
     const manage = MANAGE_RE.exec(intentText);
     if (manage && firstPerson && !negated && !s.question) {
       const symbol = assetFor(assets, manage.index) ?? primary;
-      const { fraction, explicit } = fractionOf(lower);
+      const { fraction, explicit } = fractionOf(lower, manage.index);
       const closing = CLOSE_RE.test(lower);
       const final = closing && !explicit ? 1 : fraction;
       out.push({
@@ -257,12 +278,13 @@ export function detect(text: string, speaker: SpeakerRole): Detection[] {
     const side = sideOf(intentText);
     if (side && firstPerson && !negated && !s.question) {
       const symbol = assetFor(assets, side.index) ?? primary;
-      const STOP_WORDS = /\b(stop( loss)?( at| is| around| below| above)?|invalidation( at| is)?|invalidated (below|above))\b/;
+      const STOP_WORDS = /\b(stop([- ]loss)?( at| is| around| below| above)?|invalidation( at| is)?|invalidated (below|above))\b/;
       const STOP_RE = new RegExp(`${STOP_WORDS.source}\\s*\\$?[\\d,.]+\\s*k?`);
       const stop = numberAfter(lower, STOP_WORDS);
       // Entry price is read from the sentence with the stop clause removed,
-      // so "long ETH, stop at 3,300" doesn't become an entry of 3,300.
-      const price = numberAfter(lower.replace(STOP_RE, ' '), /\b(at|around|near|@|from|here at)\b/);
+      // so "long ETH, stop at 3,300" doesn't become an entry of 3,300. Every
+      // at/around/@ is tried, so "looking at ETH ... long here at 3,412" works.
+      const price = numberAfterAny(lower.replace(STOP_RE, ' '), /(?:\b(?:here at|at|around|near|from)\b|@)/g);
       out.push({ kind: 'call', symbol, side: side.side, price, stop, speaker, text: s.text });
       continue;
     }
@@ -277,6 +299,10 @@ export function detect(text: string, speaker: SpeakerRole): Detection[] {
 
 type ClaimNoSpeaker = Omit<Extract<Detection, { kind: 'claim' }>, 'speaker'>;
 
+/** A change said over another window than a day ("this week", "since launch", "ytd"). */
+const OTHER_WINDOW =
+  /\b(this|last|past|over the|in a|in the last|in the past|a) (week|month|year|weekend|quarter)\b|\b(weekly|monthly|ytd|year to date|all[- ]time|since launch|since listing|since the ath)\b|\bsince (january|february|march|april|may|june|july|august|september|october|november|december|monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b|\b(in|over) \d+ (days|weeks|months)\b/;
+
 function detectClaim(text: string, lower: string, symbol: string): ClaimNoSpeaker | null {
   if (/\bunlock(s|ing)?\b/.test(lower)) {
     return { kind: 'claim', topic: 'unlock', symbol, when: WHEN_RE.exec(lower)?.[0], text };
@@ -286,7 +312,8 @@ function detectClaim(text: string, lower: string, symbol: string): ClaimNoSpeake
     if (/\bnegative\b|flipped (red|negative)|shorts? (are )?paying/.test(lower)) sign = -1;
     else if (/\bpositive\b|longs? (are )?paying|\bhigh\b|\bexpensive\b|\b(crazy|insane|wild|huge|massive|elevated)\b|through the roof/.test(lower)) sign = 1;
     const pct = findNumbers(lower).find((n) => n.percent);
-    if (pct && sign === undefined) sign = /-\s?\d/.test(lower) ? -1 : 1;
+    // Only a minus right before the percentage counts ("24-7" says nothing about the sign).
+    if (pct && sign === undefined) sign = /(-|−|minus |negative )\s*\$?$/.test(lower.slice(Math.max(0, pct.index - 9), pct.index)) ? -1 : 1;
     if (sign !== undefined) return { kind: 'claim', topic: 'funding', symbol, sign, value: pct?.value, text };
   }
   if (/\btvl\b/.test(lower)) {
@@ -301,12 +328,12 @@ function detectClaim(text: string, lower: string, symbol: string): ClaimNoSpeake
     const word = change[1] ?? change[6] ?? '';
     const value = Number(change[2] ?? change[4]);
     const sign: 1 | -1 = /down|dumped|dropped|fell|bled|lower/.test(word) ? -1 : 1;
-    return { kind: 'claim', topic: 'change', symbol, value, sign, text };
+    // Live data is the 24h change: a claim about a week or a month can't be called wrong with it.
+    const window = OTHER_WINDOW.test(lower) ? ('other' as const) : undefined;
+    return { kind: 'claim', topic: 'change', symbol, value, sign, ...(window ? { window } : {}), text };
   }
-  const price = /\b(is at|trading at|sitting at|is around|is now|at like|currently)\b/.exec(lower);
-  if (price) {
-    const n = findNumbers(lower.slice(price.index)).find((h) => !h.percent);
-    if (n) return { kind: 'claim', topic: 'price', symbol, value: n.value, text };
-  }
+  // The number must follow the phrase: "ETH is now the second biggest coin, top 2" is no price claim.
+  const value = numberAfter(lower, /\b(is at|trading at|sitting at|is around|is now|at like|currently)\b(?:\s+(?:at|around|about|like|near))?/);
+  if (value !== undefined) return { kind: 'claim', topic: 'price', symbol, value, text };
   return null;
 }

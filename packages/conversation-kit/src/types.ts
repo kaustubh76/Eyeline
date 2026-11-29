@@ -83,6 +83,8 @@ export type Detection =
       sign?: 1 | -1;
       /** Free-form time hint, e.g. "next week". */
       when?: string;
+      /** A change claim said over another window than a day ("this week"): live 24h data can't judge it. */
+      window?: 'other';
       speaker: SpeakerRole;
       text: string;
     }

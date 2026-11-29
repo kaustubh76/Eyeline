@@ -14,7 +14,7 @@ export const WHEN_RE =
 /** Translate a spoken time hint into a [from, to] window (epoch ms) around `now`. */
 export function windowFor(when: string | undefined, now: Date): [number, number] {
   const t = now.getTime();
-  const w = (when ?? '').toLowerCase();
+  const w = (when ?? '').toLowerCase().replace(/\bend of the\b/, 'end of');
   if (!w) return [t, t + 30 * DAY];
   if (w.includes('today') || w.includes('tonight') || w.includes('eod') || w.includes('end of day')) return [t, t + DAY];
   if (w.includes('tomorrow')) return [t + 0.5 * DAY, t + 2 * DAY];
@@ -47,7 +47,7 @@ function at9(d: Date): Date {
  * Thursday; "this Thursday" said on a Thursday means today.
  */
 export function resolveDue(when: string | undefined, now: Date): Date | null {
-  const w = (when ?? '').toLowerCase().trim();
+  const w = (when ?? '').toLowerCase().trim().replace(/\bend of the\b/, 'end of');
   if (!w) return null;
   const plus = (days: number) => at9(new Date(now.getTime() + days * DAY));
   if (w.includes('today') || w.includes('tonight') || w.includes('eod') || w.includes('end of day')) return plus(0);

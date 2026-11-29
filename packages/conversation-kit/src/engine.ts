@@ -276,6 +276,8 @@ export class CueEngine {
   pump(): Card | null {
     const now = this.opts.now();
     const cur = this.shown;
+    // ENG-06: stale non-sticky cards leave the queue on every tick, not only when another card arrives.
+    if (this.queue.some((c) => !c.sticky && now - c.createdAtMs >= 20_000)) this.queue = this.queue.filter((c) => c.sticky || now - c.createdAtMs < 20_000);
 
     if (cur?.expiresAtMs !== undefined && now >= cur.expiresAtMs) {
       // Only an unanswered decision is worth a line in the recap.

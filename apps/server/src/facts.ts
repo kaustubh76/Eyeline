@@ -92,8 +92,11 @@ export class FactChecker implements FactProvider {
     const q = c.symbol ? await this.market.getQuote(c.symbol).catch(() => null) : null;
     if (q?.fundingPct === undefined || q.fundingSynthetic) return { verdict: 'unverified', detail: 'no live funding data' };
     const actual = q.fundingPct;
-    const detail = `funding is ${fmtPct(actual, 3)}${q.fundingIntervalH ? `/${q.fundingIntervalH}h` : ''}`;
-    if (Math.abs(actual) < 0.0005) return { verdict: 'unverified', detail: `${detail} (flat)`, source: q.fundingSource };
+    // Flat is judged per 8 h, as across venues: an hourly venue's rate is scaled first.
+    const per8h = q.fundingIntervalH ? (actual * 8) / q.fundingIntervalH : actual;
+    const flat = Math.abs(per8h) < 0.0005;
+    const detail = `funding is ${flat ? '0.000%' : fmtPct(actual, 3)}${q.fundingIntervalH ? `/${q.fundingIntervalH}h` : ''}`;
+    if (flat) return { verdict: 'unverified', detail: `${detail} (flat)`, source: q.fundingSource };
     return {
       verdict: Math.sign(actual) === (c.sign ?? 1) ? 'confirmed' : 'contradicted',
       detail,
@@ -104,6 +107,8 @@ export class FactChecker implements FactProvider {
   private async change(c: Claim): Promise<ClaimCheck> {
     const q = c.symbol ? await this.market.getQuote(c.symbol).catch(() => null) : null;
     if (q?.change24hPct === undefined || q.synthetic || c.value === undefined) return { verdict: 'unverified', detail: 'no live 24h data' };
+    // CLM-07: never a NO without data for the exact claim; the live data is 24h only.
+    if (c.window === 'other') return { verdict: 'unverified', detail: `${c.symbol} is ${fmtChange(q.change24hPct)} 24h (24h data only)`, source: q.source };
     const claimed = (c.sign ?? 1) * c.value;
     const actual = q.change24hPct;
     const close = Math.abs(actual - claimed) <= Math.max(1.5, Math.abs(claimed) * 0.35);
@@ -113,6 +118,8 @@ export class FactChecker implements FactProvider {
   private async price(c: Claim): Promise<ClaimCheck> {
     const q = c.symbol ? await this.market.getQuote(c.symbol).catch(() => null) : null;
     if (!q || q.synthetic || c.value === undefined) return { verdict: 'unverified', detail: 'no live price' };
+    // A number nowhere near the price (under half, over double) was probably not a price: no NO on a guess.
+    if (c.value < q.price / 2 || c.value > q.price * 2) return { verdict: 'unverified', detail: `${c.symbol} is ${fmtPrice(q.price)}`, source: q.source };
     const off = Math.abs(q.price - c.value) / q.price;
     return { verdict: off <= 0.02 ? 'confirmed' : 'contradicted', detail: `${c.symbol} is ${fmtPrice(q.price)}`, source: q.source };
   }
